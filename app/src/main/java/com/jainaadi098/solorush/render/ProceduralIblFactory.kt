@@ -30,8 +30,9 @@ object ProceduralIblFactory {
 
     private const val TAG = "ProceduralIblFactory"
     private const val BASE_SIZE = 64
-    private const val MIP_LEVELS = 7 // 64, 32, 16, 8, 4, 2, 1
+    private const val MIP_LEVELS = 1 // Level 0 only (avoids 32x32 mip setImage on Realme 8 5G)
     private const val BYTES_PER_PIXEL = 4 // RGBA8 (Format.RGBA + Type.UBYTE)
+    private const val STUDIO_ROUGHNESS = 0.25f // Tuned for BrushedSilverHull (roughness 0.28)
 
     fun create(engine: Engine): ProceduralIbl {
         val cubemap = Texture.Builder()
@@ -44,72 +45,67 @@ object ProceduralIblFactory {
             .build(engine)
 
         val faces = Texture.CubemapFace.values()
-        val backingBuffers = ArrayList<ByteBuffer>(MIP_LEVELS * faces.size)
+        val expectedBytes = BASE_SIZE * BASE_SIZE * BYTES_PER_PIXEL // 64 * 64 * 4 = 16,384 bytes
+        val backingBuffers = ArrayList<ByteBuffer>(faces.size)
 
-        // Upload every mip level (64x64 down to 1x1) with explicit RGBA8 byte sizing
-        // (width * height * 4) and retain all direct ByteBuffers until destroy() so
-        // Filament's async upload never reads a garbage-collected buffer.
-        for (level in 0 until MIP_LEVELS) {
-            val size = (BASE_SIZE shr level).coerceAtLeast(1)
-            val expectedBytes = size * size * BYTES_PER_PIXEL
-            val roughnessMix = level.toFloat() / (MIP_LEVELS - 1).coerceAtLeast(1).toFloat()
+        // Upload single 64x64 RGBA8 base level across all 6 faces (16,384 bytes/face, 96 KB total
+        // for Realme 8 5G 4GB RAM) with no 32x32 mip setImage calls. Retain all direct ByteBuffers
+        // until destroy() so Filament's async upload never reads a garbage-collected buffer.
+        for (face in faces) {
+            val buffer = ByteBuffer.allocateDirect(expectedBytes)
+                .order(ByteOrder.nativeOrder())
 
-            for (face in faces) {
-                val buffer = ByteBuffer.allocateDirect(expectedBytes)
-                    .order(ByteOrder.nativeOrder())
+            for (y in 0 until BASE_SIZE) {
+                val v = ((y + 0.5f) / BASE_SIZE) * 2f - 1f
+                for (x in 0 until BASE_SIZE) {
+                    val u = ((x + 0.5f) / BASE_SIZE) * 2f - 1f
+                    val dir = faceTexelDirection(face, u, v)
+                    val rgb = sampleStudioEnvironment(dir[0], dir[1], dir[2], STUDIO_ROUGHNESS)
 
-                for (y in 0 until size) {
-                    val v = ((y + 0.5f) / size) * 2f - 1f
-                    for (x in 0 until size) {
-                        val u = ((x + 0.5f) / size) * 2f - 1f
-                        val dir = faceTexelDirection(face, u, v)
-                        val rgb = sampleStudioEnvironment(dir[0], dir[1], dir[2], roughnessMix)
-
-                        buffer.put(toByte(rgb[0]))
-                        buffer.put(toByte(rgb[1]))
-                        buffer.put(toByte(rgb[2]))
-                        buffer.put(255.toByte())
-                    }
+                    buffer.put(toByte(rgb[0]))
+                    buffer.put(toByte(rgb[1]))
+                    buffer.put(toByte(rgb[2]))
+                    buffer.put(255.toByte())
                 }
-                buffer.flip()
-
-                require(buffer.remaining() == expectedBytes) {
-                    "Cubemap level=$level face=${face.name} buffer mismatch: remaining=${buffer.remaining()} expected=$expectedBytes"
-                }
-                backingBuffers.add(buffer)
-
-                if (level <= 1) {
-                    Log.d(
-                        TAG,
-                        "setImage level=$level face=${face.ordinal} (${face.name}) size=${size}x${size} bytes=${buffer.remaining()} expected=$expectedBytes"
-                    )
-                }
-
-                @Suppress("DEPRECATION")
-                val pbd = Texture.PixelBufferDescriptor(
-                    buffer,
-                    Texture.Format.RGBA,
-                    Texture.Type.UBYTE,
-                    1, // alignment
-                    0, // left
-                    0, // top
-                    0, // stride (tightly packed)
-                    null,
-                    null
-                )
-                cubemap.setImage(
-                    engine,
-                    level,
-                    0,
-                    0,
-                    face.ordinal,
-                    size,
-                    size,
-                    1,
-                    pbd
-                )
             }
+            buffer.flip()
+
+            require(buffer.remaining() == expectedBytes) {
+                "Cubemap level=0 face=${face.name} buffer mismatch: remaining=${buffer.remaining()} expected=$expectedBytes"
+            }
+            backingBuffers.add(buffer)
+
+            Log.d(
+                TAG,
+                "setImage level=0 face=${face.ordinal} (${face.name}) size=${BASE_SIZE}x${BASE_SIZE} bytes=${buffer.remaining()} expected=$expectedBytes"
+            )
+
+            @Suppress("DEPRECATION")
+            val pbd = Texture.PixelBufferDescriptor(
+                buffer,
+                Texture.Format.RGBA,
+                Texture.Type.UBYTE,
+                1, // alignment
+                0, // left
+                0, // top
+                0, // stride (tightly packed)
+                null,
+                null
+            )
+            cubemap.setImage(
+                engine,
+                0,
+                0,
+                0,
+                face.ordinal,
+                BASE_SIZE,
+                BASE_SIZE,
+                1,
+                pbd
+            )
         }
+
+        Log.d(TAG, "Procedural IBL cubemap upload complete (6 faces x ${expectedBytes}B)")
 
         // 3-band spherical harmonics irradiance (9 RGB coefficients = 27 floats)
         val sh = floatArrayOf(

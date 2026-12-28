@@ -2,6 +2,7 @@ package com.jainaadi098.solorush.render
 
 import android.content.Context
 import android.content.res.AssetManager
+import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
 import android.view.TextureView
@@ -108,8 +109,10 @@ class DroneArRenderer(context: Context) {
         scene.skybox = null
 
         // Offline procedural studio IBL reflections (brushed silver hull)
+        Log.d(TAG, "init: creating ProceduralIbl")
         ibl = ProceduralIblFactory.create(engine)
         scene.indirectLight = ibl.indirectLight
+        Log.d(TAG, "init: ProceduralIbl attached")
 
         // Primary cool-white directional key light for crisp metallic glints
         keyLightEntity = EntityManager.get().create()
@@ -179,7 +182,9 @@ class DroneArRenderer(context: Context) {
         assetLoader = AssetLoader(engine, materialProvider, EntityManager.get())
         resourceLoader = ResourceLoader(engine)
 
+        Log.d(TAG, "init: loading instanced GLB asset")
         droneAsset = loadInstancedDroneAsset()
+        Log.d(TAG, "init: GLB asset loaded=${droneAsset != null}")
 
         uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK).apply {
             isOpaque = false
@@ -357,6 +362,7 @@ class DroneArRenderer(context: Context) {
     }
 
     companion object {
+        private const val TAG = "DroneArRenderer"
         const val DRONE_ASSET_PATH = "models/solo_rush_interceptor_drone.glb"
         private const val MAX_INSTANCES = 12
     }

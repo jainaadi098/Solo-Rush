@@ -2,6 +2,8 @@ package com.jainaadi098.solorush.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.SoundPool
 import android.os.Build
 import android.os.VibrationEffect
@@ -19,6 +21,7 @@ import kotlin.random.Random
 
 enum class SoundEffect {
     PISTOL_SHOT,
+    RIFLE_SHOT,
     SMG_SHOT,
     SHOTGUN_SHOT,
     HIT_MARKER,
@@ -34,8 +37,9 @@ enum class SoundEffect {
 }
 
 /**
- * Offline procedural PCM audio synthesizer using SoundPool (zero external MP3 assets)
- * paired with lightweight haptic feedback via Android Vibrator.
+ * 100% offline procedural PCM audio synthesizer using SoundPool for low-latency SFX
+ * and a static looping AudioTrack for tactical neon background music, with independent
+ * mute and volume controls plus Android Vibrator haptics.
  */
 class AudioManager(context: Context) {
 
@@ -53,9 +57,20 @@ class AudioManager(context: Context) {
         .build()
 
     private val soundIds = HashMap<SoundEffect, Int>()
+    private var musicTrack: AudioTrack? = null
+    private var musicShouldPlay = false
 
     @Volatile
     var audioEnabled: Boolean = true
+
+    @Volatile
+    var musicEnabled: Boolean = true
+
+    @Volatile
+    var sfxVolume: Float = 0.85f
+
+    @Volatile
+    var musicVolume: Float = 0.42f
 
     @Volatile
     var hapticsEnabled: Boolean = true
@@ -74,12 +89,14 @@ class AudioManager(context: Context) {
 
     init {
         synthesizeAllSounds()
+        initBackgroundMusic()
     }
 
     private fun synthesizeAllSounds() {
         val dir = File(appContext.cacheDir, "sfx").apply { mkdirs() }
         val generators: List<Pair<SoundEffect, () -> ShortArray>> = listOf(
             SoundEffect.PISTOL_SHOT to ::genPistolShot,
+            SoundEffect.RIFLE_SHOT to ::genRifleShot,
             SoundEffect.SMG_SHOT to ::genSmgShot,
             SoundEffect.SHOTGUN_SHOT to ::genShotgunShot,
             SoundEffect.HIT_MARKER to ::genHitMarker,
@@ -106,10 +123,94 @@ class AudioManager(context: Context) {
         }
     }
 
+    private fun initBackgroundMusic() {
+        try {
+            val pcm = genTacticalLoopTrack()
+            val bytes = pcm.size * 2
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setBufferSizeInBytes(bytes)
+                .build()
+
+            track.write(pcm, 0, pcm.size)
+            track.setLoopPoints(0, pcm.size, -1)
+            track.setVolume(if (musicEnabled) musicVolume.coerceIn(0f, 1f) else 0f)
+            musicTrack = track
+        } catch (_: Throwable) {
+            musicTrack = null
+        }
+    }
+
+    fun startMusic() {
+        musicShouldPlay = true
+        applyMusicState()
+    }
+
+    fun pauseMusic() {
+        try {
+            musicTrack?.let {
+                if (it.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    it.pause()
+                }
+            }
+        } catch (_: Throwable) {
+            // Safe ignore
+        }
+    }
+
+    fun resumeMusic() {
+        if (musicShouldPlay) {
+            applyMusicState()
+        }
+    }
+
+    fun updateMusicSettings(enabled: Boolean, volume: Float) {
+        musicEnabled = enabled
+        musicVolume = volume.coerceIn(0f, 1f)
+        applyMusicState()
+    }
+
+    fun updateSfxSettings(enabled: Boolean, volume: Float) {
+        audioEnabled = enabled
+        sfxVolume = volume.coerceIn(0f, 1f)
+    }
+
+    private fun applyMusicState() {
+        val track = musicTrack ?: return
+        try {
+            val targetVol = if (musicEnabled) musicVolume.coerceIn(0f, 1f) else 0f
+            track.setVolume(targetVol)
+            if (musicEnabled && musicShouldPlay && targetVol > 0.001f) {
+                if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    track.play()
+                }
+            } else {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    track.pause()
+                }
+            }
+        } catch (_: Throwable) {
+            // Safe ignore
+        }
+    }
+
     fun play(effect: SoundEffect, volume: Float = 1f, rate: Float = 1f) {
-        if (!audioEnabled) return
+        if (!audioEnabled || sfxVolume <= 0.001f) return
         val id = soundIds[effect] ?: return
-        val vol = volume.coerceIn(0f, 1f)
+        val vol = (volume * sfxVolume).coerceIn(0f, 1f)
         soundPool.play(id, vol, vol, 1, 0, rate.coerceIn(0.5f, 2f))
     }
 
@@ -119,6 +220,10 @@ class AudioManager(context: Context) {
             WeaponType.PISTOL -> {
                 play(SoundEffect.PISTOL_SHOT, 0.9f, rateJitter)
                 vibrate(32L, 170)
+            }
+            WeaponType.ASSAULT_RIFLE -> {
+                play(SoundEffect.RIFLE_SHOT, 0.92f, rateJitter)
+                vibrate(28L, 165)
             }
             WeaponType.SMG -> {
                 play(SoundEffect.SMG_SHOT, 0.72f, rateJitter)
@@ -154,10 +259,78 @@ class AudioManager(context: Context) {
     }
 
     fun release() {
+        try {
+            musicTrack?.stop()
+            musicTrack?.release()
+            musicTrack = null
+        } catch (_: Throwable) {
+            // Safe ignore
+        }
         soundPool.release()
     }
 
-    // ---- Procedural PCM waveform builders ----
+    // ---- Procedural offline tactical loop music (8s @ 120 BPM = 4 bars) ----
+
+    private fun genTacticalLoopTrack(): ShortArray {
+        val durationSec = 8.0
+        val n = (sampleRate * durationSec).toInt()
+        val out = ShortArray(n)
+        val beatDur = 0.5 // 120 BPM
+        val stepDur = 0.25 // Eighth notes
+
+        // D-minor / tactical cyber progression across 4 bars
+        val bassFreqs = doubleArrayOf(73.42, 73.42, 58.27, 65.41) // D2, D2, Bb1, C2
+        val arpFreqs = doubleArrayOf(293.66, 349.23, 440.00, 392.00, 293.66, 349.23, 523.25, 440.00)
+
+        var bassPhase = 0.0
+        var padPhase = 0.0
+        val rand = Random(1337)
+
+        for (i in 0 until n) {
+            val t = i.toDouble() / sampleRate
+            val barIdx = ((t / 2.0).toInt()).coerceIn(0, bassFreqs.lastIndex)
+            val beatInBar = (t % beatDur) / beatDur
+            val stepIdx = (t / stepDur).toInt()
+            val stepPos = t % stepDur
+
+            // Punchy pulsing sub-bass
+            val bFreq = bassFreqs[barIdx]
+            bassPhase += 2.0 * PI * bFreq / sampleRate
+            val bassGate = exp(-beatInBar * 3.8)
+            val bass = (sin(bassPhase) * 0.65 + sin(bassPhase * 2.0) * 0.22) * bassGate * 0.42
+
+            // Warm dark obsidian synth pad chord undertone
+            val pFreq = bFreq * 2.0
+            padPhase += 2.0 * PI * pFreq / sampleRate
+            val pad = (sin(padPhase) * 0.5 + sin(padPhase * 1.5) * 0.25) * 0.14
+
+            // Subtle tactical arpeggio tick (neon cyan pulse)
+            val arpNote = arpFreqs[stepIdx % arpFreqs.size]
+            val arpEnv = exp(-stepPos * 14.0)
+            val arp = sin(2.0 * PI * arpNote * stepPos) * arpEnv * 0.12
+
+            // Crisp soft kick on beats 0 & 2 of each beat pair
+            val kickEnv = exp(-beatInBar * 18.0)
+            val kickFreq = 120.0 * exp(-beatInBar * 12.0) + 46.0
+            val kick = sin(2.0 * PI * kickFreq * (t % beatDur)) * kickEnv * 0.34
+
+            // Light ticking hi-hat on off-beats
+            val hatEnv = exp(-(stepPos) * 42.0)
+            val hat = if (stepIdx % 2 == 1) (rand.nextDouble() * 2.0 - 1.0) * hatEnv * 0.08 else 0.0
+
+            // Gentle fade at exact boundaries for click-free loop seam
+            val seamFade = when {
+                i < 180 -> i.toDouble() / 180.0
+                i > n - 180 -> (n - i).toDouble() / 180.0
+                else -> 1.0
+            }
+
+            out[i] = clampSample((bass + pad + arp + kick + hat) * seamFade * 0.85)
+        }
+        return out
+    }
+
+    // ---- Procedural PCM weapon & HUD SFX builders ----
 
     private fun genPistolShot(): ShortArray {
         val duration = 0.16
@@ -171,6 +344,26 @@ class AudioManager(context: Context) {
             val body = sin(phase) * exp(-t * 22.0) * 0.72
             val crack = (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 48.0) * 0.65
             out[i] = clampSample(body + crack)
+        }
+        return out
+    }
+
+    private fun genRifleShot(): ShortArray {
+        val duration = 0.15
+        val n = (sampleRate * duration).toInt()
+        val out = ShortArray(n)
+        var phase = 0.0
+        var lp = 0.0
+        for (i in 0 until n) {
+            val t = i.toDouble() / sampleRate
+            val freq = 310.0 * exp(-t * 24.0) + 76.0
+            phase += 2.0 * PI * freq / sampleRate
+            val punch = sin(phase) * exp(-t * 18.0) * 0.78
+            val noise = Random.nextDouble() * 2.0 - 1.0
+            lp = lp * 0.45 + noise * 0.55
+            val crack = lp * exp(-t * 32.0) * 0.72
+            val mech = sin(2.0 * PI * 1450.0 * t) * exp(-t * 75.0) * 0.18
+            out[i] = clampSample((punch + crack + mech) * 0.88)
         }
         return out
     }
@@ -381,13 +574,13 @@ class AudioManager(context: Context) {
         header.putInt(36 + dataSize)
         header.put("WAVE".toByteArray(Charsets.US_ASCII))
         header.put("fmt ".toByteArray(Charsets.US_ASCII))
-        header.putInt(16) // PCM subchunk size
-        header.putShort(1) // AudioFormat = PCM
-        header.putShort(1) // NumChannels = Mono
+        header.putInt(16)
+        header.putShort(1)
+        header.putShort(1)
         header.putInt(sampleRate)
-        header.putInt(sampleRate * 2) // ByteRate
-        header.putShort(2) // BlockAlign
-        header.putShort(16) // BitsPerSample
+        header.putInt(sampleRate * 2)
+        header.putShort(2)
+        header.putShort(16)
         header.put("data".toByteArray(Charsets.US_ASCII))
         header.putInt(dataSize)
 

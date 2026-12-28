@@ -15,13 +15,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,12 +51,17 @@ fun LobbyScreen(
     onSelectWeapon: (WeaponType) -> Unit,
     onSelectEmote: (EmoteType) -> Unit,
     onToggleAudio: () -> Unit,
+    onToggleMusic: () -> Unit,
+    onSfxVolumeChange: (Float) -> Unit,
+    onMusicVolumeChange: (Float) -> Unit,
     onToggleHaptics: () -> Unit,
+    onResetProfileStats: () -> Unit,
     onStartClick: () -> Unit,
     onRetryPermission: () -> Unit
 ) {
     val selectedWeapon = state.player.equippedWeapon
     val selectedEmote = state.player.equippedEmote
+    var showProfile by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LobbyBackdrop()
@@ -60,10 +70,10 @@ fun LobbyScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top HUD Header: Title, Persisted Records, Audio/Haptics Toggles
+            // Top HUD Header: Title, Profile Trigger, Persisted Records & Quick Audio/Haptics Toggles
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -73,70 +83,94 @@ fun LobbyScreen(
                     Text(
                         text = "SOLO",
                         color = Color.White,
-                        fontSize = 28.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = 3.sp
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
                         text = "RUSH",
                         color = SoloRushColors.ElectricCyan,
-                        fontSize = 28.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = 3.sp
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(10.dp))
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(SoloRushColors.ElectricCyan.copy(alpha = 0.14f))
                             .border(1.dp, SoloRushColors.CyanBorder, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = "OFFLINE AR",
+                            text = "V2 OFFLINE AR",
                             color = SoloRushColors.ElectricCyan,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp
+                            letterSpacing = 1.sp
                         )
                     }
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatBadge(label = "BEST", value = "${state.player.bestScore}", accent = SoloRushColors.ElectricCyan)
-                    StatBadge(label = "WAVE", value = "${state.player.bestWave}", accent = SoloRushColors.NeonGreen)
+                    StatBadge(label = "BEST", value = "${state.profile.bestScore}", accent = SoloRushColors.ElectricCyan)
+                    StatBadge(label = "WAVE", value = "${state.profile.highestWave}", accent = SoloRushColors.NeonGreen)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SoloRushColors.ElectricCyan.copy(alpha = 0.18f))
+                            .border(1.dp, SoloRushColors.ElectricCyan, RoundedCornerShape(8.dp))
+                            .clickable { showProfile = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "PROFILE",
+                            color = SoloRushColors.ElectricCyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp
+                        )
+                    }
                     TogglePill(
-                        label = if (state.audioEnabled) "SFX ON" else "SFX OFF",
+                        label = if (state.audioEnabled) "SFX" else "SFX OFF",
                         active = state.audioEnabled,
+                        activeColor = SoloRushColors.NeonGreen,
                         onClick = onToggleAudio
                     )
                     TogglePill(
-                        label = if (state.hapticsEnabled) "VIBE ON" else "VIBE OFF",
+                        label = if (state.musicEnabled) "BGM" else "BGM OFF",
+                        active = state.musicEnabled,
+                        activeColor = SoloRushColors.ElectricCyan,
+                        onClick = onToggleMusic
+                    )
+                    TogglePill(
+                        label = if (state.hapticsEnabled) "VIBE" else "VIBE OFF",
                         active = state.hapticsEnabled,
+                        activeColor = SoloRushColors.WarningYellow,
                         onClick = onToggleHaptics
                     )
                 }
             }
 
-            // Main Content: Left Equipped Card + Emotes | Right Weapon Row + Start Controls
+            // Main Content: Left Equipped Loadout + Audio Mixer + Emotes | Right Weapon Row + Start Controls
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left column: Equipped Gun Preview + Emote Selector
+                // Left column: Equipped Gun Preview with Tactical Stat Bars + Emote Selector
                 Column(
                     modifier = Modifier
                         .weight(0.40f)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -144,8 +178,8 @@ fun LobbyScreen(
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .background(SoloRushColors.SurfaceDark)
-                            .border(1.2.dp, SoloRushColors.CyanBorder, RoundedCornerShape(14.dp))
-                            .padding(12.dp)
+                            .border(1.3.dp, SoloRushColors.CyanBorder, RoundedCornerShape(14.dp))
+                            .padding(11.dp)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxSize(),
@@ -160,22 +194,22 @@ fun LobbyScreen(
                                     Text(
                                         text = "EQUIPPED LOADOUT",
                                         color = SoloRushColors.TextMuted,
-                                        fontSize = 9.sp,
+                                        fontSize = 8.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         letterSpacing = 1.2.sp
                                     )
                                     Text(
                                         text = selectedWeapon.displayName,
                                         color = Color.White,
-                                        fontSize = 20.sp,
+                                        fontSize = 18.sp,
                                         fontWeight = FontWeight.Black,
-                                        letterSpacing = 1.5.sp
+                                        letterSpacing = 1.2.sp
                                     )
                                 }
                                 Text(
                                     text = selectedWeapon.tag,
                                     color = SoloRushColors.ElectricCyan,
-                                    fontSize = 10.sp,
+                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -185,17 +219,29 @@ fun LobbyScreen(
                                 isSelected = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(74.dp)
+                                    .height(58.dp)
                             )
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                MiniStat("DMG", "${selectedWeapon.damage}")
-                                MiniStat("MAG", "${selectedWeapon.magSize}")
-                                MiniStat("RELOAD", String.format("%.1fs", selectedWeapon.reloadDurationMs / 1000f))
-                                MiniStat("MODE", if (selectedWeapon.isFullAuto) "AUTO" else "SEMI")
+                            // Compact neon weapon performance bars
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                WeaponStatBar(
+                                    label = "DMG",
+                                    ratio = (selectedWeapon.damage / 60f).coerceIn(0f, 1f),
+                                    valueText = "${selectedWeapon.damage}",
+                                    color = SoloRushColors.TacticalRedOrange
+                                )
+                                WeaponStatBar(
+                                    label = "RATE",
+                                    ratio = ((600f - selectedWeapon.fireIntervalMs) / 520f).coerceIn(0.15f, 1f),
+                                    valueText = if (selectedWeapon.isFullAuto) "AUTO" else "SEMI",
+                                    color = SoloRushColors.ElectricCyan
+                                )
+                                WeaponStatBar(
+                                    label = "MAG",
+                                    ratio = (selectedWeapon.magSize / 30f).coerceIn(0f, 1f),
+                                    valueText = "${selectedWeapon.magSize}",
+                                    color = SoloRushColors.NeonGreen
+                                )
                             }
                         }
                     }
@@ -207,18 +253,17 @@ fun LobbyScreen(
                             .clip(RoundedCornerShape(10.dp))
                             .background(SoloRushColors.SurfaceDark)
                             .border(1.dp, SoloRushColors.SubtleBorder, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "EMOTE",
                             color = SoloRushColors.TextMuted,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
-                        Spacer(Modifier.width(2.dp))
                         WeaponConfig.allEmotes.forEach { emote ->
                             val isSelected = emote == selectedEmote
                             Box(
@@ -235,13 +280,13 @@ fun LobbyScreen(
                                         shape = RoundedCornerShape(7.dp)
                                     )
                                     .clickable { onSelectEmote(emote) }
-                                    .padding(vertical = 5.dp),
+                                    .padding(vertical = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "${emote.symbol} ${emote.label}",
                                     color = Color.White,
-                                    fontSize = 10.sp,
+                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -251,24 +296,24 @@ fun LobbyScreen(
                     }
                 }
 
-                // Right column: Horizontal Gun Selector + Multiplayer Placeholder + Start Button
+                // Right column: 4-Weapon Selector + Independent Audio Sliders + Start Controls
                 Column(
                     modifier = Modifier
                         .weight(0.60f)
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "SELECT WEAPON",
                             color = SoloRushColors.TextMuted,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.5.sp
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             WeaponConfig.allWeapons.forEach { weapon ->
                                 WeaponCard(
@@ -281,6 +326,33 @@ fun LobbyScreen(
                         }
                     }
 
+                    // Compact Lobby Audio Level Row (independent SFX / BGM volume)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SoloRushColors.SurfaceDark)
+                            .border(1.dp, SoloRushColors.SubtleBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LobbyVolumeMini(
+                            label = "SFX",
+                            value = if (state.audioEnabled) state.sfxVolume else 0f,
+                            color = SoloRushColors.NeonGreen,
+                            onChange = onSfxVolumeChange,
+                            modifier = Modifier.weight(1f)
+                        )
+                        LobbyVolumeMini(
+                            label = "BGM",
+                            value = if (state.musicEnabled) state.musicVolume else 0f,
+                            color = SoloRushColors.ElectricCyan,
+                            onChange = onMusicVolumeChange,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
                     // Permission warning (only shown if user denied camera permission)
                     if (cameraPermissionDenied) {
                         Row(
@@ -289,7 +361,7 @@ fun LobbyScreen(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(SoloRushColors.TacticalRedOrange.copy(alpha = 0.18f))
                                 .border(1.dp, SoloRushColors.TacticalRedOrange, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -321,8 +393,8 @@ fun LobbyScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .weight(0.46f)
-                                .height(54.dp)
+                                .weight(0.44f)
+                                .height(50.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(SoloRushColors.SurfaceDark)
                                 .border(1.dp, SoloRushColors.SubtleBorder, RoundedCornerShape(12.dp)),
@@ -332,14 +404,14 @@ fun LobbyScreen(
                                 Text(
                                     text = "LOCAL MULTIPLAYER",
                                     color = Color(0x77FFFFFF),
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 0.8.sp
                                 )
                                 Text(
                                     text = "COMING SOON",
                                     color = SoloRushColors.ElectricCyan.copy(alpha = 0.55f),
-                                    fontSize = 9.sp,
+                                    fontSize = 8.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     letterSpacing = 1.2.sp
                                 )
@@ -355,8 +427,8 @@ fun LobbyScreen(
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(0.dp),
                             modifier = Modifier
-                                .weight(0.54f)
-                                .height(54.dp)
+                                .weight(0.56f)
+                                .height(50.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -374,7 +446,7 @@ fun LobbyScreen(
                                 Text(
                                     text = "START",
                                     color = SoloRushColors.Obsidian,
-                                    fontSize = 22.sp,
+                                    fontSize = 21.sp,
                                     fontWeight = FontWeight.Black,
                                     letterSpacing = 3.sp
                                 )
@@ -383,6 +455,14 @@ fun LobbyScreen(
                     }
                 }
             }
+        }
+
+        if (showProfile) {
+            ProfileOverlay(
+                profile = state.profile,
+                onResetStats = onResetProfileStats,
+                onDismiss = { showProfile = false }
+            )
         }
     }
 }
@@ -396,7 +476,7 @@ private fun WeaponCard(
 ) {
     val borderColor = if (isSelected) SoloRushColors.ElectricCyan else SoloRushColors.SubtleBorder
     val bgColor = if (isSelected) {
-        SoloRushColors.ElectricCyan.copy(alpha = 0.14f)
+        SoloRushColors.ElectricCyan.copy(alpha = 0.16f)
     } else {
         SoloRushColors.SurfaceDark
     }
@@ -407,23 +487,24 @@ private fun WeaponCard(
             .background(bgColor)
             .border(if (isSelected) 1.8.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(10.dp),
+            .padding(9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            text = weapon.displayName,
+            text = weapon.shortName,
             color = if (isSelected) SoloRushColors.ElectricCyan else Color.White,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Black,
-            letterSpacing = 1.sp
+            letterSpacing = 0.8.sp,
+            maxLines = 1
         )
         WeaponPreviewGraphic(
             weapon = weapon,
             isSelected = isSelected,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(44.dp)
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -432,16 +513,99 @@ private fun WeaponCard(
             Text(
                 text = "${weapon.damage} DMG",
                 color = SoloRushColors.TextMuted,
-                fontSize = 10.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
                 text = "${weapon.magSize} RD",
                 color = if (isSelected) Color.White else SoloRushColors.TextMuted,
-                fontSize = 10.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.Bold
             )
         }
+    }
+}
+
+@Composable
+private fun WeaponStatBar(label: String, ratio: Float, valueText: String, color: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = label,
+            color = SoloRushColors.TextMuted,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(28.dp)
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(5.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(Color.White.copy(alpha = 0.14f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(ratio.coerceIn(0f, 1f))
+                    .background(color)
+            )
+        }
+        Text(
+            text = valueText,
+            color = Color.White,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            modifier = Modifier.width(34.dp)
+        )
+    }
+}
+
+@Composable
+private fun LobbyVolumeMini(
+    label: String,
+    value: Float,
+    color: Color,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = label,
+            color = color,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Black,
+            modifier = Modifier.width(26.dp)
+        )
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = color,
+                activeTrackColor = color,
+                inactiveTrackColor = Color.White.copy(alpha = 0.14f)
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .height(22.dp)
+        )
+        Text(
+            text = "${(value * 100).toInt()}%",
+            color = SoloRushColors.TextMuted,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.width(30.dp)
+        )
     }
 }
 
@@ -452,34 +616,30 @@ private fun StatBadge(label: String, value: String, accent: Color) {
             .clip(RoundedCornerShape(8.dp))
             .background(SoloRushColors.SurfaceDark)
             .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(text = label, color = SoloRushColors.TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        Text(text = value, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Black)
+        Text(text = label, color = SoloRushColors.TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(text = value, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Black)
     }
 }
 
 @Composable
-private fun TogglePill(label: String, active: Boolean, onClick: () -> Unit) {
-    val color = if (active) SoloRushColors.NeonGreen else SoloRushColors.TextMuted
+private fun TogglePill(label: String, active: Boolean, activeColor: Color, onClick: () -> Unit) {
+    val color = if (active) activeColor else SoloRushColors.TextMuted
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(SoloRushColors.SurfaceDark)
-            .border(1.dp, if (active) SoloRushColors.NeonGreen.copy(alpha = 0.65f) else SoloRushColors.SubtleBorder, RoundedCornerShape(8.dp))
+            .border(
+                1.dp,
+                if (active) activeColor.copy(alpha = 0.65f) else SoloRushColors.SubtleBorder,
+                RoundedCornerShape(8.dp)
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
     ) {
-        Text(text = label, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun MiniStat(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = label, color = SoloRushColors.TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-        Text(text = value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+        Text(text = label, color = color, fontSize = 9.sp, fontWeight = FontWeight.Bold)
     }
 }

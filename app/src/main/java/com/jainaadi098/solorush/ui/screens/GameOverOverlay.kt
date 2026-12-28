@@ -38,18 +38,18 @@ fun GameOverOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SoloRushColors.Obsidian.copy(alpha = 0.80f)),
+            .background(SoloRushColors.Obsidian.copy(alpha = 0.82f)),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .width(420.dp)
+                .width(440.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(SoloRushColors.SurfaceStrong)
                 .border(2.dp, accent, RoundedCornerShape(18.dp))
-                .padding(22.dp),
+                .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -76,21 +76,22 @@ fun GameOverOverlay(
                 }
             }
 
-            // Summary metrics grid
+            // Primary run summary grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SummaryStatCard("SCORE", "${player.score}", SoloRushColors.ElectricCyan, Modifier.weight(1f))
+                SummaryStatCard("WAVE", "${player.wave}", Color.White, Modifier.weight(1f))
                 SummaryStatCard("KILLS", "${player.kills}", Color.White, Modifier.weight(1f))
-                SummaryStatCard("ACCURACY", "${player.accuracyPercent}%", SoloRushColors.NeonGreen, Modifier.weight(1f))
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SummaryStatCard("WAVE", "${player.wave}", SoloRushColors.ElectricCyan, Modifier.weight(1f))
+                SummaryStatCard("ACCURACY", "${player.accuracyPercent}%", SoloRushColors.NeonGreen, Modifier.weight(1f))
+                SummaryStatCard("BEST COMBO", "${player.bestCombo}x", SoloRushColors.TacticalRedOrange, Modifier.weight(1f))
                 SummaryStatCard("BEST SCORE", "${player.bestScore}", SoloRushColors.WarningYellow, Modifier.weight(1f))
             }
 
@@ -135,9 +136,9 @@ private fun SummaryStatCard(
         Text(
             text = label,
             color = SoloRushColors.TextMuted,
-            fontSize = 9.sp,
+            fontSize = 8.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
+            letterSpacing = 0.8.sp
         )
         Text(
             text = value,

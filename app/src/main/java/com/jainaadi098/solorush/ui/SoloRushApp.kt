@@ -58,7 +58,6 @@ fun SoloRushApp(viewModel: GameViewModel = viewModel()) {
         }
     }
 
-    // Lifecycle safety: pause game loop & unregister sensors on ON_PAUSE, re-register on ON_RESUME
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -73,7 +72,6 @@ fun SoloRushApp(viewModel: GameViewModel = viewModel()) {
         }
     }
 
-    // Enable FLAG_KEEP_SCREEN_ON only during GameScreen
     LaunchedEffect(state.screen) {
         val window = activity?.window ?: return@LaunchedEffect
         if (state.screen == AppScreen.GAME) {
@@ -96,7 +94,11 @@ fun SoloRushApp(viewModel: GameViewModel = viewModel()) {
             onSelectWeapon = viewModel::selectWeapon,
             onSelectEmote = viewModel::selectEmote,
             onToggleAudio = viewModel::toggleAudio,
+            onToggleMusic = viewModel::toggleMusic,
+            onSfxVolumeChange = viewModel::setSfxVolume,
+            onMusicVolumeChange = viewModel::setMusicVolume,
             onToggleHaptics = viewModel::toggleHaptics,
+            onResetProfileStats = viewModel::resetProfileStats,
             onStartClick = { requestCameraAndStart() },
             onRetryPermission = { requestCameraAndStart() }
         )
@@ -107,11 +109,17 @@ fun SoloRushApp(viewModel: GameViewModel = viewModel()) {
             onFirePressed = viewModel::onFirePressed,
             onFireReleased = viewModel::onFireReleased,
             onReloadClick = viewModel::triggerReload,
+            onSwitchWeaponClick = viewModel::cycleWeapon,
             onHealClick = viewModel::triggerHeal,
             onEmoteClick = viewModel::triggerEmote,
             onRecenterClick = viewModel::recenterView,
             onPauseClick = viewModel::pauseGame,
             onResumeClick = viewModel::resumeGame,
+            onNextWaveClick = viewModel::continueToNextWave,
+            onToggleAudio = viewModel::toggleAudio,
+            onToggleMusic = viewModel::toggleMusic,
+            onSfxVolumeChange = viewModel::setSfxVolume,
+            onMusicVolumeChange = viewModel::setMusicVolume,
             onPlayAgainClick = { requestCameraAndStart() },
             onLobbyClick = viewModel::returnToLobby
         )

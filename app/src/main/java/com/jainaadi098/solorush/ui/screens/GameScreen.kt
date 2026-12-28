@@ -51,7 +51,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jainaadi098.solorush.camera.RearCameraPreview
 import com.jainaadi098.solorush.game.GameFrameSnapshot
+import com.jainaadi098.solorush.render.DroneArRendererView
 import com.jainaadi098.solorush.ui.components.CrosshairOverlay
+import com.jainaadi098.solorush.ui.components.RoomMiniMap
 import com.jainaadi098.solorush.ui.components.WeaponOverlay
 import com.jainaadi098.solorush.ui.components.drawOffscreenIndicator
 import com.jainaadi098.solorush.ui.components.drawProjectedEnemy
@@ -66,11 +68,17 @@ fun GameScreen(
     onFirePressed: () -> Unit,
     onFireReleased: () -> Unit,
     onReloadClick: () -> Unit,
+    onSwitchWeaponClick: () -> Unit,
     onHealClick: () -> Unit,
     onEmoteClick: () -> Unit,
     onRecenterClick: () -> Unit,
     onPauseClick: () -> Unit,
     onResumeClick: () -> Unit,
+    onNextWaveClick: () -> Unit,
+    onToggleAudio: () -> Unit,
+    onToggleMusic: () -> Unit,
+    onSfxVolumeChange: (Float) -> Unit,
+    onMusicVolumeChange: (Float) -> Unit,
     onPlayAgainClick: () -> Unit,
     onLobbyClick: () -> Unit
 ) {
@@ -107,7 +115,15 @@ fun GameScreen(
                 .background(SoloRushColors.Obsidian.copy(alpha = 0.14f))
         )
 
-        // 2. World-space 3D Enemies, Shatter Particles & Offscreen Indicators
+        // 1b. 3D Filament Interceptor Drone Layer (PBR + IBL + HDR Cyan Bloom)
+        DroneArRendererView(
+            drones = state.projectedEnemies,
+            shakeX = effects.shakeX,
+            shakeY = effects.shakeY,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // 2. World-space HP Bars, Target Brackets, Shatter Particles & Offscreen Indicators
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -119,6 +135,18 @@ fun GameScreen(
                 } else {
                     drawOffscreenIndicator(item, size.width, size.height, density)
                 }
+            }
+
+            // Impact shock rings on drone hits
+            for (ring in effects.impactRings) {
+                val progress = (ring.ageSec / ring.durationSec).coerceIn(0f, 1f)
+                val alpha = 1f - progress
+                drawCircle(
+                    color = Color(ring.colorHex).copy(alpha = alpha * 0.85f),
+                    radius = 8f + ring.maxRadius * progress,
+                    center = Offset(ring.x, ring.y),
+                    style = Stroke(width = (3.5f * alpha).coerceAtLeast(0.8f))
+                )
             }
 
             // Shatter particles
@@ -147,15 +175,19 @@ fun GameScreen(
             }
         }
 
-        // 4. Weapon Silhouette Overlay (bob + recoil + reload dip + muzzle flash + tracer)
+        // 4. Weapon Silhouette Overlay (bob + recoil curve + reload dip + muzzle flash + tracer)
         WeaponOverlay(
             weapon = player.equippedWeapon,
             bobX = state.movement.bobOffsetX,
             bobY = state.movement.bobOffsetY,
             recoil = effects.recoilOffset,
+            recoilLateral = effects.recoilLateral,
+            recoilPitchDeg = effects.recoilPitchDeg,
             reloadProgress = player.reloadProgress,
             isReloading = player.isReloading,
             muzzleFlashAlpha = effects.muzzleFlashAlpha,
+            muzzleFlashSeed = effects.muzzleFlashSeed,
+            shellSparkAlpha = effects.shellSparkAlpha,
             tracerAlpha = effects.tracerAlpha
         )
 
@@ -198,6 +230,7 @@ fun GameScreen(
             isEnemyTargeted = state.isEnemyTargeted,
             dynamicSpread = state.movement.movementSpread + effects.crosshairBloom,
             hitMarkerAlpha = effects.hitMarkerAlpha,
+            hitMarkerIsCrit = effects.hitMarkerIsCrit,
             hitMarkerIsKill = effects.hitMarkerIsKill
         )
 
@@ -273,24 +306,68 @@ fun GameScreen(
                 }
             }
 
-            // TOP CENTER: Wave, Remaining Enemies, Score & Timer
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(SoloRushColors.SurfaceDark)
-                    .border(1.dp, SoloRushColors.CyanBorder, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // TOP CENTER: Wave, Remaining Enemies, Score, Timer + Minimal Combo Pill
+            Column(
+                modifier = Modifier.align(Alignment.TopCenter),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                TopStat("WAVE", "${player.wave}", SoloRushColors.ElectricCyan)
-                TopStat("LEFT", "${state.enemiesRemaining}", SoloRushColors.TacticalRedOrange)
-                TopStat("SCORE", "${player.score}", Color.White)
-                TopStat("TIME", formatTimer(player.roundTimeRemainingSec), SoloRushColors.NeonGreen)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SoloRushColors.SurfaceDark)
+                        .border(1.dp, SoloRushColors.CyanBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TopStat("WAVE", "${player.wave}", SoloRushColors.ElectricCyan)
+                    TopStat("LEFT", "${state.enemiesRemaining}", SoloRushColors.TacticalRedOrange)
+                    TopStat("SCORE", "${player.score}", Color.White)
+                    TopStat("TIME", formatTimer(player.roundTimeRemainingSec), SoloRushColors.NeonGreen)
+                }
+
+                if (player.comboCount >= 2) {
+                    val comboColor = if (player.comboMultiplier >= 2.5f) {
+                        SoloRushColors.TacticalRedOrange
+                    } else {
+                        SoloRushColors.WarningYellow
+                    }
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(SoloRushColors.SurfaceDark)
+                            .border(1.dp, comboColor.copy(alpha = 0.8f), RoundedCornerShape(7.dp))
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = String.format("x%.1f  •  %d STREAK", player.comboMultiplier, player.comboCount),
+                            color = comboColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp
+                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .width(92.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(player.comboTimerRatio)
+                                    .background(comboColor)
+                            )
+                        }
+                    }
+                }
             }
 
-            // TOP RIGHT: Re-center Button
+            // TOP RIGHT: Re-center Button + Compact Top-View Room Mini-Map
             Column(
                 modifier = Modifier.align(Alignment.TopEnd),
                 horizontalAlignment = Alignment.End,
@@ -301,6 +378,7 @@ fun GameScreen(
                     accent = SoloRushColors.ElectricCyan,
                     onClick = onRecenterClick
                 )
+                RoomMiniMap(drones = state.projectedEnemies)
                 if (!state.sensorAvailable) {
                     Text(
                         text = "No Gyro Detected",
@@ -356,28 +434,35 @@ fun GameScreen(
                 }
             }
 
-            // BOTTOM CENTER: Player Shield Bar + HP Bar (PUBG-style)
+            // BOTTOM CENTER: Dual Shield + Health Tactical Indicators
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .width(230.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .width(250.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(SoloRushColors.SurfaceDark)
-                    .border(1.dp, SoloRushColors.SubtleBorder, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .border(1.2.dp, SoloRushColors.CyanBorder.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                // Slim Shield Bar (0-50, #00F0FF)
+                // Dual Shield Bar (0-50, #00F0FF)
                 val shieldRatio = (player.shield.toFloat() / player.maxShield.toFloat()).coerceIn(0f, 1f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Text(
+                        text = "SHD",
+                        color = SoloRushColors.ElectricCyan,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.width(24.dp)
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(5.dp)
+                            .height(6.dp)
                             .clip(RoundedCornerShape(3.dp))
                             .background(Color.White.copy(alpha = 0.14f))
                     ) {
@@ -389,14 +474,16 @@ fun GameScreen(
                         )
                     }
                     Text(
-                        text = "${player.shield}",
+                        text = "${player.shield}/${player.maxShield}",
                         color = SoloRushColors.ElectricCyan,
                         fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier.width(44.dp)
                     )
                 }
 
-                // Primary HP Bar (100/100, Green -> Yellow -> Red-Orange)
+                // Primary Health Bar (0-100, Green -> Yellow -> Red-Orange)
                 val hpRatio = (player.hp.toFloat() / player.maxHp.toFloat()).coerceIn(0f, 1f)
                 val hpColor = when {
                     hpRatio > 0.5f -> lerp(
@@ -415,6 +502,13 @@ fun GameScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Text(
+                        text = "HP",
+                        color = hpColor,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.width(24.dp)
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -430,20 +524,27 @@ fun GameScreen(
                         )
                     }
                     Text(
-                        text = "${player.hp}",
+                        text = "${player.hp}/${player.maxHp}",
                         color = hpColor,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Black
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        modifier = Modifier.width(44.dp)
                     )
                 }
             }
 
-            // BOTTOM RIGHT: Reload Button + Large Thumb Fire Button
+            // BOTTOM RIGHT: Weapon Switch Pill + Reload Button + Large Thumb Fire Button
             Row(
                 modifier = Modifier.align(Alignment.BottomEnd),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
+                HudChipButton(
+                    label = "⇄ ${player.equippedWeapon.shortName}",
+                    accent = SoloRushColors.ElectricCyan,
+                    onClick = onSwitchWeaponClick
+                )
                 CircularActionButton(
                     size = 64.dp,
                     borderColor = if (player.isReloading) SoloRushColors.WarningYellow else SoloRushColors.CyanBorder,
@@ -517,42 +618,38 @@ fun GameScreen(
             }
         }
 
-        // 9. Pause Overlay
-        if (player.isPaused && !player.isGameOver) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(SoloRushColors.Obsidian.copy(alpha = 0.72f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(280.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SoloRushColors.SurfaceStrong)
-                        .border(1.5.dp, SoloRushColors.ElectricCyan, RoundedCornerShape(16.dp))
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "PAUSED",
-                        color = SoloRushColors.ElectricCyan,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 3.sp
-                    )
-                    OverlayActionButton("RESUME", SoloRushColors.ElectricCyan, SoloRushColors.Obsidian, onResumeClick)
-                    OverlayActionButton("RE-CENTER VIEW", Color(0xFF1A253D), Color.White, {
-                        onRecenterClick()
-                        onResumeClick()
-                    })
-                    OverlayActionButton("LOBBY", SoloRushColors.TacticalRedOrange, Color.White, onLobbyClick)
-                }
-            }
+        // 9. Polished Pause Menu Overlay (Resume, Restart, SFX/Music Controls, Exit Lobby)
+        if (player.isPaused && !player.isGameOver && !player.isWaveComplete) {
+            PauseMenuOverlay(
+                audioEnabled = state.audioEnabled,
+                musicEnabled = state.musicEnabled,
+                sfxVolume = state.sfxVolume,
+                musicVolume = state.musicVolume,
+                onResume = onResumeClick,
+                onRestart = onPlayAgainClick,
+                onRecenter = {
+                    onRecenterClick()
+                    onResumeClick()
+                },
+                onToggleAudio = onToggleAudio,
+                onToggleMusic = onToggleMusic,
+                onSfxVolumeChange = onSfxVolumeChange,
+                onMusicVolumeChange = onMusicVolumeChange,
+                onExitToLobby = onLobbyClick
+            )
         }
 
-        // 10. Game Over / Round Summary Overlay
+        // 10. Wave-Completion Screen (stats breakdown, combo bonus & next-wave preview)
+        val waveSummary = player.waveSummary
+        if (player.isWaveComplete && waveSummary != null && !player.isGameOver) {
+            WaveCompleteOverlay(
+                summary = waveSummary,
+                totalScore = player.score,
+                onNextWave = onNextWaveClick
+            )
+        }
+
+        // 11. Game Over / Round Summary Overlay
         if (player.isGameOver) {
             GameOverOverlay(
                 player = player,

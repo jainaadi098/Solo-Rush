@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jainaadi098.solorush.audio.AudioManager
 import com.jainaadi098.solorush.audio.SoundEffect
+import com.jainaadi098.solorush.core.PlayerProfileSnapshot
 import com.jainaadi098.solorush.core.PreferencesManager
 import com.jainaadi098.solorush.sensor.MovementSnapshot
 import com.jainaadi098.solorush.sensor.MovementTracker
@@ -27,7 +28,11 @@ data class GameFrameSnapshot(
     val movement: MovementSnapshot = MovementSnapshot(),
     val effects: EffectsSnapshot = EffectsSnapshot(),
     val audioEnabled: Boolean = true,
+    val musicEnabled: Boolean = true,
+    val sfxVolume: Float = 0.85f,
+    val musicVolume: Float = 0.42f,
     val hapticsEnabled: Boolean = true,
+    val profile: PlayerProfileSnapshot = PlayerProfileSnapshot(),
     val sensorAvailable: Boolean = true,
     val newBestAchieved: Boolean = false
 )
@@ -57,7 +62,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 bestWave = prefs.bestWave
             ),
             audioEnabled = prefs.audioEnabled,
+            musicEnabled = prefs.musicEnabled,
+            sfxVolume = prefs.sfxVolume,
+            musicVolume = prefs.musicVolume,
             hapticsEnabled = prefs.hapticsEnabled,
+            profile = prefs.getProfileSnapshot(),
             sensorAvailable = orientationTracker.isAvailable
         )
     )
@@ -73,10 +82,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private var reloadElapsedMs = 0L
     private var healElapsedMs = 0L
     private var pendingWaveDelaySec = 0f
+    private var waveStartKills = 0
+    private var waveStartShotsFired = 0
+    private var waveStartShotsHit = 0
+    private var waveBestCombo = 0
+    private val weaponAmmoPool = HashMap<WeaponType, Int>(4)
 
     init {
-        audioManager.audioEnabled = prefs.audioEnabled
+        audioManager.updateSfxSettings(prefs.audioEnabled, prefs.sfxVolume)
+        audioManager.updateMusicSettings(prefs.musicEnabled, prefs.musicVolume)
         audioManager.hapticsEnabled = prefs.hapticsEnabled
+        audioManager.startMusic()
     }
 
     fun updateViewport(widthPx: Float, heightPx: Float, density: Float) {
@@ -113,11 +129,47 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleAudio() {
         val next = !_uiState.value.audioEnabled
         prefs.audioEnabled = next
-        audioManager.audioEnabled = next
+        audioManager.updateSfxSettings(next, _uiState.value.sfxVolume)
         if (next) {
             audioManager.play(SoundEffect.HIT_MARKER, 0.55f)
         }
         _uiState.update { it.copy(audioEnabled = next) }
+    }
+
+    fun toggleMusic() {
+        val next = !_uiState.value.musicEnabled
+        prefs.musicEnabled = next
+        audioManager.updateMusicSettings(next, _uiState.value.musicVolume)
+        _uiState.update { it.copy(musicEnabled = next) }
+    }
+
+    fun setSfxVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        prefs.sfxVolume = clamped
+        val enabled = clamped > 0.01f
+        prefs.audioEnabled = enabled
+        audioManager.updateSfxSettings(enabled, clamped)
+        _uiState.update { it.copy(sfxVolume = clamped, audioEnabled = enabled) }
+    }
+
+    fun setMusicVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        prefs.musicVolume = clamped
+        val enabled = clamped > 0.01f
+        prefs.musicEnabled = enabled
+        audioManager.updateMusicSettings(enabled, clamped)
+        _uiState.update { it.copy(musicVolume = clamped, musicEnabled = enabled) }
+    }
+
+    fun resetProfileStats() {
+        prefs.resetProfileStats()
+        audioManager.vibrateUi()
+        _uiState.update {
+            it.copy(
+                profile = prefs.getProfileSnapshot(),
+                player = it.player.copy(bestScore = 0, bestWave = 1)
+            )
+        }
     }
 
     fun toggleHaptics() {
@@ -144,6 +196,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         lastShotTimeMs = 0L
         isFireHeld = false
         pendingWaveDelaySec = 0f
+        waveStartKills = 0
+        waveStartShotsFired = 0
+        waveStartShotsHit = 0
+        waveBestCombo = 0
+        weaponAmmoPool.clear()
+        WeaponType.entries.forEach { weaponAmmoPool[it] = it.magSize }
 
         orientationTracker.start()
         orientationTracker.recenter()
@@ -195,9 +253,38 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 enemiesRemaining = 0,
                 isEnemyTargeted = false,
                 effects = EffectsSnapshot(),
+                profile = prefs.getProfileSnapshot(),
                 newBestAchieved = false
             )
         }
+    }
+
+    fun continueToNextWave() {
+        val state = _uiState.value
+        val summary = state.player.waveSummary ?: return
+        val nextWave = summary.nextWave
+
+        targetManager.spawnWave(nextWave)
+        waveStartKills = state.player.kills
+        waveStartShotsFired = state.player.shotsFired
+        waveStartShotsHit = state.player.shotsHit
+        waveBestCombo = 0
+        pendingWaveDelaySec = 0f
+
+        audioManager.play(SoundEffect.WAVE_UP, 0.85f)
+        effectsManager.addKillFeed("Wave $nextWave Deployed!", 0xFF00F0FF)
+
+        _uiState.update {
+            it.copy(
+                player = it.player.copy(
+                    wave = nextWave,
+                    isWaveComplete = false,
+                    waveSummary = null
+                ),
+                enemiesRemaining = targetManager.combatRemainingCount
+            )
+        }
+        startLoopIfNeeded()
     }
 
     fun pauseGame() {
@@ -222,15 +309,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onHostPause() {
         isFireHeld = false
-        if (_uiState.value.screen == AppScreen.GAME && !_uiState.value.player.isGameOver) {
+        if (_uiState.value.screen == AppScreen.GAME && !_uiState.value.player.isGameOver && !_uiState.value.player.isWaveComplete) {
             _uiState.update { it.copy(player = it.player.copy(isPaused = true)) }
         }
+        audioManager.pauseMusic()
         orientationTracker.stop()
         movementTracker.stop()
         stopLoop()
     }
 
     fun onHostResume() {
+        audioManager.resumeMusic()
         if (_uiState.value.screen == AppScreen.GAME) {
             orientationTracker.start()
             movementTracker.start()
@@ -247,7 +336,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onFirePressed() {
         val state = _uiState.value
-        if (state.screen != AppScreen.GAME || state.player.isPaused || state.player.isGameOver) return
+        if (state.screen != AppScreen.GAME || state.player.isPaused || state.player.isWaveComplete || state.player.isGameOver) return
         isFireHeld = true
         tryFireShot()
     }
@@ -268,6 +357,40 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 player = it.player.copy(
                     isReloading = true,
+                    reloadProgress = 0f
+                )
+            )
+        }
+    }
+
+    fun cycleWeapon() {
+        val p = _uiState.value.player
+        if (_uiState.value.screen != AppScreen.GAME || p.isPaused || p.isGameOver) return
+        val next = WeaponConfig.nextWeapon(p.equippedWeapon)
+        selectWeaponInGame(next)
+    }
+
+    fun selectWeaponInGame(weapon: WeaponType) {
+        val p = _uiState.value.player
+        if (_uiState.value.screen != AppScreen.GAME || p.isPaused || p.isGameOver) return
+        if (weapon == p.equippedWeapon) return
+
+        // Preserve current weapon magazine count across swaps
+        weaponAmmoPool[p.equippedWeapon] = p.ammoInMag
+        val restoredAmmo = weaponAmmoPool[weapon] ?: weapon.magSize
+        prefs.selectedGun = weapon
+        isFireHeld = false
+        reloadElapsedMs = 0L
+        audioManager.play(SoundEffect.RELOAD_OUT, 0.55f, 1.35f)
+        audioManager.vibrateUi()
+        effectsManager.addKillFeed("Equipped ${weapon.shortName}", 0xFF00F0FF)
+
+        _uiState.update {
+            it.copy(
+                player = it.player.copy(
+                    equippedWeapon = weapon,
+                    ammoInMag = restoredAmmo,
+                    isReloading = false,
                     reloadProgress = 0f
                 )
             )
@@ -306,7 +429,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private fun tryFireShot() {
         val state = _uiState.value
         val p = state.player
-        if (p.isPaused || p.isGameOver || p.isReloading) return
+        if (p.isPaused || p.isWaveComplete || p.isGameOver || p.isReloading) return
 
         val nowMs = System.currentTimeMillis()
         if (nowMs - lastShotTimeMs < p.equippedWeapon.fireIntervalMs) return
@@ -338,9 +461,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         var newHits = p.shotsHit
         var newShield = p.shield
         var newMedkits = p.medkits
+        var newCombo = p.comboCount
+        var newMultiplier = p.comboMultiplier
+        var newComboTimer = p.comboTimerSec
+        var newMisses = p.consecutiveMisses
+        var newBestCombo = p.bestCombo
+
+        weaponAmmoPool[weapon] = remainingAmmo
 
         if (hit != null) {
             newHits += 1
+            newMisses = 0
             effectsManager.triggerHit(
                 screenX = hit.screenX,
                 screenY = hit.screenY,
@@ -351,7 +482,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
             if (hit.isKilled) {
                 newKills += 1
-                newScore += hit.scoreAwarded
+                newCombo += 1
+                if (newCombo > newBestCombo) newBestCombo = newCombo
+                if (newCombo > waveBestCombo) waveBestCombo = newCombo
+                newMultiplier = PlayerState.multiplierForCombo(newCombo)
+                newComboTimer = PlayerState.COMBO_WINDOW_SEC
+                val boostedScore = (hit.scoreAwarded * newMultiplier).toInt()
+                newScore += boostedScore
                 audioManager.play(SoundEffect.KILL_POP, 0.9f)
                 audioManager.vibrateKill()
 
@@ -361,8 +498,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     EnemyType.SCOUT_DRONE -> 0xFF00F0FF
                 }
                 effectsManager.triggerShatterBurst(hit.screenX, hit.screenY, burstColor, 18)
+                val comboSuffix = if (newMultiplier > 1.0f) {
+                    String.format(" (x%.1f)", newMultiplier)
+                } else ""
                 effectsManager.addKillFeed(
-                    "+${hit.scoreAwarded} ${hit.enemyType.displayName}",
+                    "+$boostedScore ${hit.enemyType.displayName}$comboSuffix",
                     burstColor
                 )
 
@@ -382,8 +522,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     effectsManager.addKillFeed("Drop: +${hit.droppedShield} Shield", 0xFF00F0FF)
                 }
             } else {
+                // Non-lethal hits keep an active combo window alive slightly
+                if (newCombo > 0) {
+                    newComboTimer = (newComboTimer + 0.5f).coerceAtMost(PlayerState.COMBO_WINDOW_SEC)
+                }
                 audioManager.play(SoundEffect.HIT_MARKER, 0.8f)
                 audioManager.vibrateHit()
+            }
+        } else {
+            newMisses += 1
+            if (newCombo > 0 && newMisses >= PlayerState.COMBO_MISS_RESET_LIMIT) {
+                if (newCombo >= 2) {
+                    effectsManager.addKillFeed("Combo Reset", 0xFFFFD600)
+                }
+                newCombo = 0
+                newMultiplier = 1.0f
+                newComboTimer = 0f
+                newMisses = 0
             }
         }
 
@@ -396,7 +551,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     score = newScore,
                     kills = newKills,
                     shield = newShield,
-                    medkits = newMedkits
+                    medkits = newMedkits,
+                    comboCount = newCombo,
+                    comboMultiplier = newMultiplier,
+                    comboTimerSec = newComboTimer,
+                    consecutiveMisses = newMisses,
+                    bestCombo = newBestCombo
                 )
             )
         }
@@ -432,7 +592,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (snapshot.screen != AppScreen.GAME) return
 
         val p = snapshot.player
-        if (p.isPaused || p.isGameOver) {
+        if (p.isPaused || p.isWaveComplete || p.isGameOver) {
             return
         }
 
@@ -452,7 +612,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         var reloadProgress = _uiState.value.player.reloadProgress
         var isHealing = _uiState.value.player.isHealing
         var healProgress = _uiState.value.player.healProgress
+        var comboCount = _uiState.value.player.comboCount
+        var comboMultiplier = _uiState.value.player.comboMultiplier
+        var comboTimerSec = _uiState.value.player.comboTimerSec
+        var consecutiveMisses = _uiState.value.player.consecutiveMisses
         var timeLeft = (_uiState.value.player.roundTimeRemainingSec - deltaSec).coerceAtLeast(0f)
+
+        // Decay combo timer while active
+        if (comboCount > 0) {
+            comboTimerSec = (comboTimerSec - deltaSec).coerceAtLeast(0f)
+            if (comboTimerSec <= 0f) {
+                comboCount = 0
+                comboMultiplier = 1.0f
+                consecutiveMisses = 0
+            }
+        }
 
         // Update reload timer
         if (isReloading) {
@@ -464,6 +638,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 reloadProgress = 0f
                 reloadElapsedMs = 0L
                 ammo = _uiState.value.player.equippedWeapon.magSize
+                weaponAmmoPool[_uiState.value.player.equippedWeapon] = ammo
                 audioManager.play(SoundEffect.RELOAD_RACK, 0.85f)
             }
         }
@@ -501,6 +676,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (remainingDmg > 0) {
                 hp = (hp - remainingDmg).coerceAtLeast(0)
+                // Direct HP hit resets combo (shield absorbs protect your streak!)
+                if (comboCount > 0) {
+                    if (comboCount >= 2) {
+                        effectsManager.addKillFeed("Combo Broken", 0xFFFF4D00)
+                    }
+                    comboCount = 0
+                    comboMultiplier = 1.0f
+                    comboTimerSec = 0f
+                    consecutiveMisses = 0
+                }
             }
             audioManager.play(SoundEffect.PLAYER_DAMAGE, 0.95f)
             audioManager.vibrateDamage()
@@ -508,17 +693,40 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             effectsManager.addKillFeed("-${targetEvents.incomingDamage} Hit!", 0xFFFF4D00)
         }
 
-        // Advance wave automatically after brief beat when wave clears
+        // Show Wave-Completion Screen with breakdown + combo bonus + next-wave preview
+        var isWaveComplete = _uiState.value.player.isWaveComplete
+        var waveSummary = _uiState.value.player.waveSummary
+        var scoreAfterBonus = _uiState.value.player.score
+
         if (targetEvents.waveCleared) {
             if (pendingWaveDelaySec <= 0f) {
-                pendingWaveDelaySec = 0.85f
+                pendingWaveDelaySec = 0.65f
             } else {
                 pendingWaveDelaySec -= deltaSec
                 if (pendingWaveDelaySec <= 0f) {
-                    wave += 1
-                    targetManager.spawnWave(wave)
-                    audioManager.play(SoundEffect.WAVE_UP, 0.82f)
-                    effectsManager.addKillFeed("Wave $wave!", 0xFF00F0FF)
+                    isFireHeld = false
+                    val currentP = _uiState.value.player
+                    val wKills = (currentP.kills - waveStartKills).coerceAtLeast(0)
+                    val wShots = (currentP.shotsFired - waveStartShotsFired).coerceAtLeast(0)
+                    val wHits = (currentP.shotsHit - waveStartShotsHit).coerceAtLeast(0)
+                    val wAcc = if (wShots <= 0) 0 else ((wHits * 100f) / wShots).toInt().coerceIn(0, 100)
+                    val comboBonus = PlayerState.waveComboBonus(waveBestCombo)
+                    scoreAfterBonus += comboBonus
+                    val nextWave = wave + 1
+                    val (nextScouts, nextHeavies) = TargetManager.waveComposition(nextWave)
+
+                    waveSummary = WaveSummary(
+                        waveCleared = wave,
+                        waveKills = wKills,
+                        waveAccuracyPercent = wAcc,
+                        waveBestCombo = waveBestCombo,
+                        comboBonusPoints = comboBonus,
+                        nextWave = nextWave,
+                        nextScoutCount = nextScouts,
+                        nextHeavyCount = nextHeavies
+                    )
+                    isWaveComplete = true
+                    audioManager.play(SoundEffect.WAVE_UP, 0.90f)
                 }
             }
         } else {
@@ -545,13 +753,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         var newBest = _uiState.value.newBestAchieved
         var bestScore = _uiState.value.player.bestScore
         var bestWave = _uiState.value.player.bestWave
+        var latestProfile = _uiState.value.profile
 
         if (isGameOver) {
             isFireHeld = false
-            val currentScore = _uiState.value.player.score
-            newBest = prefs.updateBestRecords(currentScore, wave)
+            val currentP = _uiState.value.player
+            newBest = prefs.recordRunCompleted(
+                score = scoreAfterBonus,
+                wave = wave,
+                kills = currentP.kills,
+                shotsFired = currentP.shotsFired,
+                shotsHit = currentP.shotsHit,
+                runBestCombo = currentP.bestCombo
+            )
             bestScore = prefs.bestScore
             bestWave = prefs.bestWave
+            latestProfile = prefs.getProfileSnapshot()
             if (isEliminated) {
                 audioManager.play(SoundEffect.PLAYER_DAMAGE, 1.0f, 0.72f)
             } else {
@@ -566,14 +783,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     shield = shield,
                     medkits = medkits,
                     wave = wave,
+                    score = scoreAfterBonus,
                     ammoInMag = ammo,
                     isReloading = isReloading,
                     reloadProgress = reloadProgress,
                     isHealing = isHealing,
                     healProgress = healProgress,
+                    comboCount = comboCount,
+                    comboMultiplier = comboMultiplier,
+                    comboTimerSec = comboTimerSec,
+                    consecutiveMisses = consecutiveMisses,
                     roundTimeRemainingSec = timeLeft,
                     bestScore = bestScore,
                     bestWave = bestWave,
+                    isWaveComplete = isWaveComplete,
+                    waveSummary = waveSummary,
                     isGameOver = isGameOver,
                     endReason = if (isEliminated) RoundEndReason.ELIMINATED else RoundEndReason.TIME_UP
                 ),
@@ -582,6 +806,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 isEnemyTargeted = targeted,
                 movement = movement,
                 effects = effects,
+                profile = latestProfile,
                 newBestAchieved = newBest
             )
         }

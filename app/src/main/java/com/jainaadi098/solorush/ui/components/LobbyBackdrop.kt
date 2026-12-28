@@ -37,8 +37,8 @@ private data class AmbientParticle(
 )
 
 /**
- * LobbyScreen backdrop using the bundled lobby_bg.png drawable overlaid with subtle
- * animated Compose Canvas telemetry arcs, soft cyan/orange ambient glow, and rising sparks.
+ * Dynamic Dark Tactical Neon Lobby backdrop combining lobby_bg.png with subtle animated
+ * Compose Canvas scanline sweep, corner telemetry arcs, floor cyan glow, and bokeh sparks.
  */
 @Composable
 fun LobbyBackdrop(modifier: Modifier = Modifier) {
@@ -61,10 +61,19 @@ fun LobbyBackdrop(modifier: Modifier = Modifier) {
         ),
         label = "glow_pulse"
     )
+    val scan by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "scan_sweep"
+    )
 
     val particles = remember {
         val rng = Random(42)
-        List(28) { idx ->
+        List(32) { idx ->
             AmbientParticle(
                 xFrac = rng.nextFloat(),
                 yOffset = rng.nextFloat(),
@@ -86,7 +95,7 @@ fun LobbyBackdrop(modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxSize()
         )
 
-        // Subtle animated glow, corner telemetry rings, and drifting spark particles
+        // Subtle animated glow, scanline, corner telemetry rings, and drifting sparks
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -95,16 +104,32 @@ fun LobbyBackdrop(modifier: Modifier = Modifier) {
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        SoloRushColors.Obsidian.copy(alpha = 0.32f),
-                        SoloRushColors.Obsidian.copy(alpha = 0.62f)
+                        SoloRushColors.Obsidian.copy(alpha = 0.30f),
+                        SoloRushColors.Obsidian.copy(alpha = 0.64f)
                     ),
                     center = Offset(w * 0.5f, h * 0.48f),
                     radius = w * 0.62f
                 )
             )
 
+            // Subtle traveling horizontal tactical scan sweep
+            val scanY = scan * h
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        SoloRushColors.ElectricCyan.copy(alpha = 0.08f),
+                        Color.Transparent
+                    ),
+                    startY = scanY - 42f,
+                    endY = scanY + 42f
+                ),
+                topLeft = Offset(0f, scanY - 42f),
+                size = Size(w, 84f)
+            )
+
             // Pulsing floor cyan platform glow
-            val glowAlpha = 0.08f + pulse * 0.11f
+            val glowAlpha = 0.08f + pulse * 0.13f
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -112,33 +137,46 @@ fun LobbyBackdrop(modifier: Modifier = Modifier) {
                         Color.Transparent
                     ),
                     center = Offset(w * 0.5f, h * 0.86f),
-                    radius = w * 0.32f
+                    radius = w * 0.34f
                 ),
-                radius = w * 0.32f,
+                radius = w * 0.34f,
                 center = Offset(w * 0.5f, h * 0.86f)
             )
 
-            // Subtle corner radar arcs
-            val arcRadius = minOf(w, h) * 0.36f
-            val sweepAngle = 36f + pulse * 14f
+            // Dual counter-rotating corner radar arcs
+            val arcRadius = minOf(w, h) * 0.38f
+            val sweepAngle = 38f + pulse * 14f
             drawArc(
-                color = SoloRushColors.ElectricCyan.copy(alpha = 0.16f + pulse * 0.08f),
+                color = SoloRushColors.ElectricCyan.copy(alpha = 0.18f + pulse * 0.10f),
                 startAngle = 14f + progress * 120f,
                 sweepAngle = sweepAngle,
                 useCenter = false,
                 topLeft = Offset(-arcRadius * 0.35f, -arcRadius * 0.35f),
                 size = Size(arcRadius, arcRadius),
-                style = Stroke(width = 2.2f)
+                style = Stroke(width = 2.4f)
             )
             drawArc(
-                color = SoloRushColors.TacticalRedOrange.copy(alpha = 0.16f + pulse * 0.08f),
+                color = SoloRushColors.TacticalRedOrange.copy(alpha = 0.18f + pulse * 0.10f),
                 startAngle = 190f - progress * 90f,
                 sweepAngle = sweepAngle,
                 useCenter = false,
                 topLeft = Offset(w - arcRadius * 0.65f, -arcRadius * 0.35f),
                 size = Size(arcRadius, arcRadius),
-                style = Stroke(width = 2.2f)
+                style = Stroke(width = 2.4f)
             )
+
+            // Subtle corner L-brackets framing the lobby HUD
+            val bMargin = 14f
+            val bLen = 22f
+            val bColor = SoloRushColors.ElectricCyan.copy(alpha = 0.25f + pulse * 0.15f)
+            drawLine(bColor, Offset(bMargin, bMargin), Offset(bMargin + bLen, bMargin), 2f)
+            drawLine(bColor, Offset(bMargin, bMargin), Offset(bMargin, bMargin + bLen), 2f)
+            drawLine(bColor, Offset(w - bMargin, bMargin), Offset(w - bMargin - bLen, bMargin), 2f)
+            drawLine(bColor, Offset(w - bMargin, bMargin), Offset(w - bMargin, bMargin + bLen), 2f)
+            drawLine(bColor, Offset(bMargin, h - bMargin), Offset(bMargin + bLen, h - bMargin), 2f)
+            drawLine(bColor, Offset(bMargin, h - bMargin), Offset(bMargin, h - bMargin - bLen), 2f)
+            drawLine(bColor, Offset(w - bMargin, h - bMargin), Offset(w - bMargin - bLen, h - bMargin), 2f)
+            drawLine(bColor, Offset(w - bMargin, h - bMargin), Offset(w - bMargin, h - bMargin - bLen), 2f)
 
             // Drifting ambient cyan/red-orange bokeh sparks
             val tau = (Math.PI * 2.0).toFloat()
@@ -148,18 +186,15 @@ fun LobbyBackdrop(modifier: Modifier = Modifier) {
                 val px = p.xFrac * w + swayX
                 val py = yNorm * h
 
-                // Fade softly at top/bottom edges
                 val edgeFade = (minOf(yNorm, 1f - yNorm) * 5f).coerceIn(0f, 1f)
                 val alpha = p.alphaBase * edgeFade * (0.7f + 0.3f * sin(progress * tau * 2f + p.phase))
                 val color = if (p.isOrange) SoloRushColors.TacticalRedOrange else SoloRushColors.ElectricCyan
 
-                // Soft outer halo
                 drawCircle(
-                    color = color.copy(alpha = alpha * 0.3f),
+                    color = color.copy(alpha = alpha * 0.32f),
                     radius = p.radius * 3.0f,
                     center = Offset(px, py)
                 )
-                // Bright core spark
                 drawCircle(
                     color = color.copy(alpha = alpha),
                     radius = p.radius,

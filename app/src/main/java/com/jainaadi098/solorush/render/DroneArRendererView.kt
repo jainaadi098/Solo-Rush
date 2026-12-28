@@ -153,7 +153,7 @@ class DroneArRenderer(context: Context) {
             this.camera = this@DroneArRenderer.camera
             this.blendMode = View.BlendMode.TRANSLUCENT
             this.antiAliasing = View.AntiAliasing.FXAA
-            this.isShadowingEnabled = false
+            this.setShadowingEnabled(false)
 
             // HDR buffer + Bloom so KHR_materials_emissive_strength = 4.0 cyan rings glow
             this.renderQuality = this.renderQuality.apply {
@@ -183,7 +183,7 @@ class DroneArRenderer(context: Context) {
 
         uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK).apply {
             isOpaque = false
-            renderCallback = object : UiHelper.RenderCallback {
+            renderCallback = object : UiHelper.RendererCallback {
                 override fun onNativeWindowChanged(surface: Surface) {
                     if (isDestroyed) return
                     swapChain?.let { engine.destroySwapChain(it) }

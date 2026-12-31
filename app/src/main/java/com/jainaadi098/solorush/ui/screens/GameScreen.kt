@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jainaadi098.solorush.camera.RearCameraPreview
 import com.jainaadi098.solorush.game.GameFrameSnapshot
-import com.jainaadi098.solorush.render.DroneArRendererView
+import com.jainaadi098.solorush.ui.components.CompassLevelIndicator
 import com.jainaadi098.solorush.ui.components.CrosshairOverlay
 import com.jainaadi098.solorush.ui.components.RoomMiniMap
 import com.jainaadi098.solorush.ui.components.WeaponOverlay
@@ -115,15 +115,7 @@ fun GameScreen(
                 .background(SoloRushColors.Obsidian.copy(alpha = 0.14f))
         )
 
-        // 1b. 3D Filament Interceptor Drone Layer (PBR + IBL + HDR Cyan Bloom)
-        DroneArRendererView(
-            drones = state.projectedEnemies,
-            shakeX = effects.shakeX,
-            shakeY = effects.shakeY,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // 2. World-space HP Bars, Target Brackets, Shatter Particles & Offscreen Indicators
+        // 2. Lightweight 2D/flat AR Targets, HP Bars, Impact Rings, Particles & Offscreen Indicators
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -367,11 +359,11 @@ fun GameScreen(
                 }
             }
 
-            // TOP RIGHT: Re-center Button + Compact Top-View Room Mini-Map
+            // TOP RIGHT: Re-center Button + Compact Top-View Room Mini-Map + Compass Level
             Column(
                 modifier = Modifier.align(Alignment.TopEnd),
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 HudChipButton(
                     label = "⌖ RE-CENTER",
@@ -379,6 +371,7 @@ fun GameScreen(
                     onClick = onRecenterClick
                 )
                 RoomMiniMap(drones = state.projectedEnemies)
+                CompassLevelIndicator(compass = state.compassLevel)
                 if (!state.sensorAvailable) {
                     Text(
                         text = "No Gyro Detected",
@@ -393,31 +386,62 @@ fun GameScreen(
                 }
             }
 
-            // BOTTOM LEFT: Medkit (with 1.5s ring) & Emote Buttons
+            // BOTTOM LEFT: Unlimited Health Kit (5s Cooldown Ring) & Emote Buttons
             Row(
                 modifier = Modifier.align(Alignment.BottomStart),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val isOnCooldown = player.medkitCooldownSec > 0.01f
+                val isFullHp = player.hp >= player.maxHp
+                val medBorder = when {
+                    player.isHealing -> SoloRushColors.NeonGreen
+                    isOnCooldown -> SoloRushColors.WarningYellow
+                    isFullHp -> SoloRushColors.SubtleBorder
+                    else -> SoloRushColors.NeonGreen
+                }
+                val medProgress = when {
+                    player.isHealing -> player.healProgress
+                    isOnCooldown -> player.medkitCooldownProgress
+                    else -> 0f
+                }
+                val medProgressColor = if (player.isHealing) {
+                    SoloRushColors.NeonGreen
+                } else {
+                    SoloRushColors.WarningYellow
+                }
                 CircularActionButton(
                     size = 64.dp,
-                    borderColor = if (player.medkits > 0) SoloRushColors.NeonGreen else SoloRushColors.SubtleBorder,
-                    progress = if (player.isHealing) player.healProgress else 0f,
-                    progressColor = SoloRushColors.NeonGreen,
+                    borderColor = medBorder,
+                    progress = medProgress,
+                    progressColor = medProgressColor,
                     onClick = onHealClick
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "+",
-                            color = if (player.medkits > 0) SoloRushColors.NeonGreen else SoloRushColors.TextMuted,
-                            fontSize = 20.sp,
+                            text = when {
+                                isOnCooldown -> "${kotlin.math.ceil(player.medkitCooldownSec).toInt()}s"
+                                else -> "+"
+                            },
+                            color = when {
+                                player.isHealing -> SoloRushColors.NeonGreen
+                                isOnCooldown -> SoloRushColors.WarningYellow
+                                isFullHp -> SoloRushColors.TextMuted
+                                else -> SoloRushColors.NeonGreen
+                            },
+                            fontSize = if (isOnCooldown) 16.sp else 20.sp,
                             fontWeight = FontWeight.Black,
                             lineHeight = 18.sp
                         )
                         Text(
-                            text = if (player.isHealing) "HEAL" else "MED ${player.medkits}",
+                            text = when {
+                                player.isHealing -> "HEAL"
+                                isOnCooldown -> "WAIT"
+                                isFullHp -> "FULL"
+                                else -> "MEDKIT"
+                            },
                             color = Color.White,
-                            fontSize = 9.sp,
+                            fontSize = 8.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }

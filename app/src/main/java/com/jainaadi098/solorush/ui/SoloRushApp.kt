@@ -93,6 +93,7 @@ fun SoloRushApp(viewModel: GameViewModel = viewModel()) {
             cameraPermissionDenied = cameraPermissionDenied,
             onSelectWeapon = viewModel::selectWeapon,
             onSelectEmote = viewModel::selectEmote,
+            onSelectDifficulty = viewModel::selectDifficulty,
             onToggleAudio = viewModel::toggleAudio,
             onToggleMusic = viewModel::toggleMusic,
             onSfxVolumeChange = viewModel::setSfxVolume,

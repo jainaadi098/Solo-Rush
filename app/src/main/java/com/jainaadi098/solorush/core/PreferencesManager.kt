@@ -2,6 +2,7 @@ package com.jainaadi098.solorush.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.jainaadi098.solorush.game.DifficultyMode
 import com.jainaadi098.solorush.game.EmoteType
 import com.jainaadi098.solorush.game.WeaponType
 
@@ -68,6 +69,13 @@ class PreferencesManager(context: Context) {
             return EmoteType.entries.firstOrNull { it.name == raw } ?: EmoteType.WAVE
         }
         set(value) { prefs.edit().putString(KEY_SELECTED_EMOTE, value.name).apply() }
+
+    var selectedDifficulty: DifficultyMode
+        get() {
+            val raw = prefs.getString(KEY_SELECTED_DIFFICULTY, DifficultyMode.EASY.name)
+            return DifficultyMode.entries.firstOrNull { it.name == raw } ?: DifficultyMode.EASY
+        }
+        set(value) { prefs.edit().putString(KEY_SELECTED_DIFFICULTY, value.name).apply() }
 
     var audioEnabled: Boolean
         get() = prefs.getBoolean(KEY_AUDIO_ENABLED, true)
@@ -172,6 +180,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_TOTAL_RUNS = "total_runs"
         private const val KEY_SELECTED_GUN = "selected_gun"
         private const val KEY_SELECTED_EMOTE = "selected_emote"
+        private const val KEY_SELECTED_DIFFICULTY = "selected_difficulty"
         private const val KEY_AUDIO_ENABLED = "audio_enabled"
         private const val KEY_MUSIC_ENABLED = "music_enabled"
         private const val KEY_SFX_VOLUME = "sfx_volume"

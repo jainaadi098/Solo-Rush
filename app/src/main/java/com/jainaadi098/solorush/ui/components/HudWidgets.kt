@@ -3,13 +3,23 @@ package com.jainaadi098.solorush.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -25,11 +35,18 @@ import com.jainaadi098.solorush.game.EnemyType
 import com.jainaadi098.solorush.game.ProjectedEnemy
 import com.jainaadi098.solorush.game.SwoopPhase
 import com.jainaadi098.solorush.game.WeaponType
+import com.jainaadi098.solorush.sensor.CompassLevelSnapshot
 import com.jainaadi098.solorush.ui.theme.SoloRushColors
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/**
+ * Lightweight 2D/flat tactical Compose Canvas target renderer with distance-scaled
+ * silhouettes, high-contrast neon borders for low-light rooms, telegraph warning rings,
+ * and floating world-space HP bars with delayed white damage trail.
+ */
 fun DrawScope.drawProjectedEnemy(item: ProjectedEnemy, density: Float) {
     val enemy = item.enemy
     val p = item.projected
@@ -37,61 +54,201 @@ fun DrawScope.drawProjectedEnemy(item: ProjectedEnemy, density: Float) {
 
     val cx = p.screenX
     val cy = p.screenY
-    val halfW = p.projectedHalfWidthPx.coerceAtLeast(20f * density * 0.5f)
-    val halfH = p.projectedHalfHeightPx.coerceAtLeast(8f * density * 0.5f)
-    val pulse = 0.5f + 0.5f * sin(enemy.ageSec * (if (enemy.isTelegraphing) 20f else 5f))
+    val depthScale = (5.0f / p.depth.coerceIn(2.0f, 10.0f)).coerceIn(0.62f, 1.48f)
+    val baseRadius = enemy.type.baseRadiusDp * density * depthScale * enemy.spawnScale * 0.85f
+    if (baseRadius <= 1f) return
 
-    // Subtle target-lock brackets around the 3D Filament drone when targeted
-    if (item.isTargeted && !enemy.isTelegraphing) {
-        val bracketColor = when (enemy.type) {
-            EnemyType.HEAVY_BOT -> SoloRushColors.TacticalRedOrange
-            EnemyType.POPUP_TARGET -> SoloRushColors.NeonGreen
-            EnemyType.SCOUT_DRONE -> SoloRushColors.ElectricCyan
-        }.copy(alpha = 0.72f + pulse * 0.25f)
-        val bLen = (halfW * 0.28f).coerceIn(10f, 26f)
-        val padX = halfW + 8f
-        val padY = halfH + 14f
-        val stroke = 2.6f
-        // Top-left
-        drawLine(bracketColor, Offset(cx - padX, cy - padY), Offset(cx - padX + bLen, cy - padY), strokeWidth = stroke)
-        drawLine(bracketColor, Offset(cx - padX, cy - padY), Offset(cx - padX, cy - padY + bLen), strokeWidth = stroke)
-        // Top-right
-        drawLine(bracketColor, Offset(cx + padX, cy - padY), Offset(cx + padX - bLen, cy - padY), strokeWidth = stroke)
-        drawLine(bracketColor, Offset(cx + padX, cy - padY), Offset(cx + padX, cy - padY + bLen), strokeWidth = stroke)
-        // Bottom-left
-        drawLine(bracketColor, Offset(cx - padX, cy + padY), Offset(cx - padX + bLen, cy + padY), strokeWidth = stroke)
-        drawLine(bracketColor, Offset(cx - padX, cy + padY), Offset(cx - padX, cy + padY - bLen), strokeWidth = stroke)
-        // Bottom-right
-        drawLine(bracketColor, Offset(cx + padX, cy + padY), Offset(cx + padX - bLen, cy + padY), strokeWidth = stroke)
-        drawLine(bracketColor, Offset(cx + padX, cy + padY), Offset(cx + padX, cy + padY - bLen), strokeWidth = stroke)
+    val pulse = 0.5f + 0.5f * sin(enemy.ageSec * (if (enemy.isTelegraphing) 20f else 5f))
+    val isHitFlash = enemy.hitFlashSec > 0f
+
+    val accentColor = when {
+        isHitFlash -> Color.White
+        enemy.isTelegraphing -> SoloRushColors.TacticalRedOrange
+        enemy.type == EnemyType.HEAVY_BOT -> SoloRushColors.TacticalRedOrange
+        enemy.type == EnemyType.POPUP_TARGET -> SoloRushColors.NeonGreen
+        else -> SoloRushColors.ElectricCyan
     }
 
-    // Telegraph attack warning ring around the 3D drone
-    if (enemy.isTelegraphing) {
-        val ringR = maxOf(halfW, halfH) * 1.18f
-        drawArc(
-            color = SoloRushColors.TacticalRedOrange.copy(alpha = 0.65f + pulse * 0.35f),
-            startAngle = -90f,
-            sweepAngle = enemy.telegraphProgress * 360f,
-            useCenter = false,
-            topLeft = Offset(cx - ringR, cy - ringR),
-            size = Size(ringR * 2f, ringR * 2f),
-            style = Stroke(width = 4.0f, cap = StrokeCap.Round)
+    val coreColor = when {
+        isHitFlash -> Color.White
+        enemy.isTelegraphing -> Color(0xFFFF6D00)
+        enemy.type == EnemyType.HEAVY_BOT -> SoloRushColors.TacticalRedOrange
+        enemy.type == EnemyType.POPUP_TARGET -> SoloRushColors.NeonGreen
+        else -> SoloRushColors.TacticalRedOrange
+    }
+
+    // Subtle glow halo when targeted or telegraphing
+    if (item.isTargeted || enemy.isTelegraphing) {
+        drawCircle(
+            color = (if (enemy.isTelegraphing) SoloRushColors.TacticalRedOrange else SoloRushColors.ElectricCyan)
+                .copy(alpha = 0.24f + pulse * 0.24f),
+            radius = baseRadius * (1.30f + pulse * 0.14f),
+            center = Offset(cx, cy)
         )
     }
 
-    // World-space Enemy HP Bar above the 3D drone (fades in when damaged, telegraphing, or targeted)
+    when (enemy.type) {
+        EnemyType.SCOUT_DRONE -> {
+            val hex = Path().apply {
+                for (i in 0 until 6) {
+                    val a = Math.toRadians(60.0 * i - 30.0)
+                    val vx = cx + (cos(a) * baseRadius).toFloat()
+                    val vy = cy + (sin(a) * baseRadius).toFloat()
+                    if (i == 0) moveTo(vx, vy) else lineTo(vx, vy)
+                }
+                close()
+            }
+            drawPath(hex, color = SoloRushColors.Obsidian.copy(alpha = 0.86f))
+            drawPath(hex, color = accentColor, style = Stroke(width = 3.2f * density / 2.2f))
+
+            val finLen = baseRadius * 1.42f
+            drawLine(
+                color = accentColor.copy(alpha = 0.92f),
+                start = Offset(cx - finLen, cy),
+                end = Offset(cx - baseRadius * 0.72f, cy),
+                strokeWidth = 3f * density / 2.2f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = accentColor.copy(alpha = 0.92f),
+                start = Offset(cx + baseRadius * 0.72f, cy),
+                end = Offset(cx + finLen, cy),
+                strokeWidth = 3f * density / 2.2f,
+                cap = StrokeCap.Round
+            )
+
+            drawCircle(
+                color = coreColor,
+                radius = baseRadius * (0.34f + if (enemy.isTelegraphing) pulse * 0.1f else 0f),
+                center = Offset(cx, cy)
+            )
+            drawCircle(Color.White, radius = baseRadius * 0.14f, center = Offset(cx, cy))
+        }
+
+        EnemyType.HEAVY_BOT -> {
+            val oct = Path().apply {
+                val r = baseRadius * 1.06f
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(45.0 * i + 22.5)
+                    val vx = cx + (cos(a) * r).toFloat()
+                    val vy = cy + (sin(a) * r).toFloat()
+                    if (i == 0) moveTo(vx, vy) else lineTo(vx, vy)
+                }
+                close()
+            }
+            drawPath(oct, color = SoloRushColors.Obsidian.copy(alpha = 0.90f))
+            drawPath(oct, color = accentColor, style = Stroke(width = 4.2f * density / 2.2f))
+
+            val plateW = baseRadius * 1.48f
+            val plateH = baseRadius * 0.56f
+            drawRoundRect(
+                color = Color(0xFF1B2438).copy(alpha = 0.94f),
+                topLeft = Offset(cx - plateW * 0.5f, cy - plateH * 0.5f),
+                size = Size(plateW, plateH),
+                cornerRadius = CornerRadius(6f, 6f)
+            )
+            drawRoundRect(
+                color = accentColor.copy(alpha = 0.88f),
+                topLeft = Offset(cx - plateW * 0.5f, cy - plateH * 0.5f),
+                size = Size(plateW, plateH),
+                cornerRadius = CornerRadius(6f, 6f),
+                style = Stroke(width = 2.4f)
+            )
+
+            val eyeSpread = baseRadius * 0.32f
+            drawCircle(coreColor, radius = baseRadius * 0.16f, center = Offset(cx - eyeSpread, cy))
+            drawCircle(coreColor, radius = baseRadius * 0.16f, center = Offset(cx + eyeSpread, cy))
+            drawCircle(Color.White, radius = baseRadius * 0.06f, center = Offset(cx - eyeSpread, cy))
+            drawCircle(Color.White, radius = baseRadius * 0.06f, center = Offset(cx + eyeSpread, cy))
+
+            val shoulderOffset = baseRadius * 1.15f
+            drawLine(
+                color = SoloRushColors.ElectricCyan.copy(alpha = 0.88f),
+                start = Offset(cx - shoulderOffset, cy - baseRadius * 0.45f),
+                end = Offset(cx - shoulderOffset, cy + baseRadius * 0.45f),
+                strokeWidth = 5f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = SoloRushColors.ElectricCyan.copy(alpha = 0.88f),
+                start = Offset(cx + shoulderOffset, cy - baseRadius * 0.45f),
+                end = Offset(cx + shoulderOffset, cy + baseRadius * 0.45f),
+                strokeWidth = 5f,
+                cap = StrokeCap.Round
+            )
+        }
+
+        EnemyType.POPUP_TARGET -> {
+            drawCircle(
+                color = SoloRushColors.Obsidian.copy(alpha = 0.84f),
+                radius = baseRadius,
+                center = Offset(cx, cy)
+            )
+            drawCircle(
+                color = accentColor,
+                radius = baseRadius,
+                center = Offset(cx, cy),
+                style = Stroke(width = 3.2f)
+            )
+            drawCircle(
+                color = accentColor.copy(alpha = 0.85f),
+                radius = baseRadius * 0.6f,
+                center = Offset(cx, cy),
+                style = Stroke(width = 2.6f)
+            )
+            drawCircle(Color.White, radius = baseRadius * 0.24f, center = Offset(cx, cy))
+            drawArc(
+                color = SoloRushColors.NeonGreen,
+                startAngle = enemy.ageSec * 140f,
+                sweepAngle = 70f,
+                useCenter = false,
+                topLeft = Offset(cx - baseRadius * 1.22f, cy - baseRadius * 1.22f),
+                size = Size(baseRadius * 2.44f, baseRadius * 2.44f),
+                style = Stroke(width = 2.5f, cap = StrokeCap.Round)
+            )
+        }
+    }
+
+    // Target-lock corner ticks when under crosshair
+    if (item.isTargeted && !enemy.isTelegraphing) {
+        val lockColor = SoloRushColors.TacticalRedOrange.copy(alpha = 0.9f)
+        val pad = baseRadius * 1.38f
+        val bLen = baseRadius * 0.34f
+        drawLine(lockColor, Offset(cx - pad, cy - pad), Offset(cx - pad + bLen, cy - pad), strokeWidth = 2.4f)
+        drawLine(lockColor, Offset(cx - pad, cy - pad), Offset(cx - pad, cy - pad + bLen), strokeWidth = 2.4f)
+        drawLine(lockColor, Offset(cx + pad, cy - pad), Offset(cx + pad - bLen, cy - pad), strokeWidth = 2.4f)
+        drawLine(lockColor, Offset(cx + pad, cy - pad), Offset(cx + pad, cy - pad + bLen), strokeWidth = 2.4f)
+        drawLine(lockColor, Offset(cx - pad, cy + pad), Offset(cx - pad + bLen, cy + pad), strokeWidth = 2.4f)
+        drawLine(lockColor, Offset(cx - pad, cy + pad), Offset(cx - pad, cy + pad - bLen), strokeWidth = 2.4f)
+        drawLine(lockColor, Offset(cx + pad, cy + pad), Offset(cx + pad - bLen, cy + pad), strokeWidth = 2.4f)
+        drawLine(lockColor, Offset(cx + pad, cy + pad), Offset(cx + pad, cy + pad - bLen), strokeWidth = 2.4f)
+    }
+
+    // Telegraph progress ring around attacking target
+    if (enemy.isTelegraphing) {
+        drawArc(
+            color = SoloRushColors.TacticalRedOrange.copy(alpha = 0.72f + pulse * 0.28f),
+            startAngle = -90f,
+            sweepAngle = enemy.telegraphProgress * 360f,
+            useCenter = false,
+            topLeft = Offset(cx - baseRadius * 1.40f, cy - baseRadius * 1.40f),
+            size = Size(baseRadius * 2.80f, baseRadius * 2.80f),
+            style = Stroke(width = 4.2f, cap = StrokeCap.Round)
+        )
+    }
+
+    // World-space Enemy HP Bar above target
     val hpRatio = (enemy.hp.toFloat() / enemy.maxHp.toFloat()).coerceIn(0f, 1f)
     val barAlpha = when {
         item.isTargeted || enemy.isTelegraphing || enemy.damageRevealSec > 0f -> 1f
         hpRatio < 1f -> 0.92f
-        else -> 0.28f
+        else -> 0.30f
     }
 
-    val barW = (halfW * 1.55f).coerceIn(36f * density / 2.2f, 130f * density / 2.2f)
+    val barW = (baseRadius * 2.1f).coerceIn(36f * density / 2.2f, 130f * density / 2.2f)
     val barH = 6f * density / 2.2f
     val barLeft = cx - barW * 0.5f
-    val barTop = cy - halfH - 22f * density / 2.2f - barH
+    val barTop = cy - baseRadius * 1.62f - barH
 
     drawRoundRect(
         color = SoloRushColors.Obsidian.copy(alpha = 0.78f * barAlpha),
@@ -109,7 +266,6 @@ fun DrawScope.drawProjectedEnemy(item: ProjectedEnemy, density: Float) {
             cornerRadius = CornerRadius(3f, 3f)
         )
     }
-    // Current HP fill
     val hpColor = when {
         hpRatio > 0.6f -> SoloRushColors.NeonGreen
         hpRatio > 0.3f -> SoloRushColors.WarningYellow
@@ -317,6 +473,127 @@ fun RoomMiniMap(
             close()
         }
         drawPath(playerArrow, color = Color.White)
+    }
+}
+
+/**
+ * Compact mobile compass + artificial horizon bubble level indicator driven by
+ * OrientationTracker (heading 0..359°, pitch, and roll relative to true gravity horizon).
+ */
+@Composable
+fun CompassLevelIndicator(
+    compass: CompassLevelSnapshot,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (compass.isLevel) SoloRushColors.NeonGreen else SoloRushColors.ElectricCyan
+    val cardinal = compassCardinal(compass.headingDeg)
+    val headingInt = compass.headingDeg.roundToInt() % 360
+
+    Column(
+        modifier = modifier
+            .width(92.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(SoloRushColors.SurfaceDark)
+            .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "$cardinal $headingInt°",
+                color = Color.White,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 1
+            )
+            Text(
+                text = if (compass.isLevel) "LVL" else "TILT",
+                color = accent,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+
+        // Artificial horizon line + pitch/roll bubble gauge
+        Canvas(
+            modifier = Modifier
+                .width(76.dp)
+                .size(width = 76.dp, height = 18.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+
+            // Reference track
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.12f),
+                topLeft = Offset(0f, cy - 3f),
+                size = Size(w, 6f),
+                cornerRadius = CornerRadius(3f, 3f)
+            )
+            // Center level tick marks
+            drawLine(
+                color = Color.White.copy(alpha = 0.55f),
+                start = Offset(cx - 8f, cy - 5f),
+                end = Offset(cx - 8f, cy + 5f),
+                strokeWidth = 1.4f
+            )
+            drawLine(
+                color = Color.White.copy(alpha = 0.55f),
+                start = Offset(cx + 8f, cy - 5f),
+                end = Offset(cx + 8f, cy + 5f),
+                strokeWidth = 1.4f
+            )
+
+            // Tilted horizon bar responding to roll & pitch
+            val pitchOffsetPx = (compass.pitchDeg / 35f).coerceIn(-1f, 1f) * 6f
+            val clampedRoll = compass.rollDeg.coerceIn(-35f, 35f)
+            withTransform({
+                translate(cx, cy + pitchOffsetPx)
+                rotate(-clampedRoll, pivot = Offset.Zero)
+            }) {
+                drawLine(
+                    color = accent.copy(alpha = 0.85f),
+                    start = Offset(-24f, 0f),
+                    end = Offset(24f, 0f),
+                    strokeWidth = 2f,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Moving bubble dot responding to roll
+            val bubbleX = cx + (clampedRoll / 35f) * (w * 0.38f)
+            drawCircle(
+                color = accent,
+                radius = 3.6f,
+                center = Offset(bubbleX, cy)
+            )
+            drawCircle(
+                color = Color.White,
+                radius = 1.4f,
+                center = Offset(bubbleX, cy)
+            )
+        }
+    }
+}
+
+private fun compassCardinal(headingDeg: Float): String {
+    val normalized = ((headingDeg % 360f) + 360f) % 360f
+    return when {
+        normalized < 22.5f || normalized >= 337.5f -> "N"
+        normalized < 67.5f -> "NE"
+        normalized < 112.5f -> "E"
+        normalized < 157.5f -> "SE"
+        normalized < 202.5f -> "S"
+        normalized < 247.5f -> "SW"
+        normalized < 292.5f -> "W"
+        else -> "NW"
     }
 }
 

@@ -8,8 +8,8 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
- * Exact spatial bounds and room-constrained spawn constants matching
- * solo_rush_interceptor_drone.glb (1.000 m x 0.206 m x 0.886 m, origin [0, 0, 0]).
+ * Spatial bounds and room-constrained spawn constants matching our tactical drone
+ * silhouette proportions (1.000 m x 0.206 m x 0.886 m, origin [0, 0, 0]).
  */
 object DroneBounds {
     const val WIDTH_M = 1.000f
@@ -104,8 +104,8 @@ data class DroneBasis(
     val viewPos: Vec3
 ) {
     /**
-     * Writes a 16-float column-major transform matrix for Filament TransformManager.
-     * Local +X = right, local +Y = up, local +Z = forward (nose toward player).
+     * Writes a 16-float column-major transform matrix for this view-space basis.
+     * Local +X = right, local +Y = up, local +Z = forward (facing toward player).
      */
     fun writeColumnMajorMatrix(
         out: FloatArray,
@@ -303,6 +303,51 @@ data class Quat(
             2 -> fromAxisAngleDeg(0f, 0f, 1f, 180f) // Surface.ROTATION_180
             3 -> fromAxisAngleDeg(0f, 0f, 1f, 90f)  // Surface.ROTATION_270
             else -> IDENTITY                         // Surface.ROTATION_0
+        }
+
+        /**
+         * Constructs a unit quaternion from an orthonormal right-handed basis where
+         * columns are [right] (+X), [up] (+Y), and [back] (+Z).
+         */
+        fun fromBasis(right: Vec3, up: Vec3, back: Vec3): Quat {
+            val m00 = right.x; val m01 = up.x; val m02 = back.x
+            val m10 = right.y; val m11 = up.y; val m12 = back.y
+            val m20 = right.z; val m21 = up.z; val m22 = back.z
+            val trace = m00 + m11 + m22
+            val q = if (trace > 0f) {
+                val s = sqrt(trace + 1f) * 2f
+                Quat(
+                    w = 0.25f * s,
+                    x = (m21 - m12) / s,
+                    y = (m02 - m20) / s,
+                    z = (m10 - m01) / s
+                )
+            } else if (m00 > m11 && m00 > m22) {
+                val s = sqrt(1f + m00 - m11 - m22) * 2f
+                Quat(
+                    w = (m21 - m12) / s,
+                    x = 0.25f * s,
+                    y = (m01 + m10) / s,
+                    z = (m02 + m20) / s
+                )
+            } else if (m11 > m22) {
+                val s = sqrt(1f + m11 - m00 - m22) * 2f
+                Quat(
+                    w = (m02 - m20) / s,
+                    x = (m01 + m10) / s,
+                    y = 0.25f * s,
+                    z = (m12 + m21) / s
+                )
+            } else {
+                val s = sqrt(1f + m22 - m00 - m11) * 2f
+                Quat(
+                    w = (m10 - m01) / s,
+                    x = (m02 + m20) / s,
+                    y = (m12 + m21) / s,
+                    z = 0.25f * s
+                )
+            }
+            return q.normalized()
         }
 
         fun slerp(a: Quat, b: Quat, t: Float): Quat {

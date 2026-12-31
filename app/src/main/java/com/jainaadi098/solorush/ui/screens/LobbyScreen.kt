@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jainaadi098.solorush.game.DifficultyMode
 import com.jainaadi098.solorush.game.EmoteType
 import com.jainaadi098.solorush.game.GameFrameSnapshot
 import com.jainaadi098.solorush.game.WeaponConfig
@@ -50,6 +51,7 @@ fun LobbyScreen(
     cameraPermissionDenied: Boolean,
     onSelectWeapon: (WeaponType) -> Unit,
     onSelectEmote: (EmoteType) -> Unit,
+    onSelectDifficulty: (DifficultyMode) -> Unit,
     onToggleAudio: () -> Unit,
     onToggleMusic: () -> Unit,
     onSfxVolumeChange: (Float) -> Unit,
@@ -70,7 +72,7 @@ fun LobbyScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // Top HUD Header: Title, Profile Trigger, Persisted Records & Quick Audio/Haptics Toggles
@@ -104,7 +106,7 @@ fun LobbyScreen(
                             .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = "V2 OFFLINE AR",
+                            text = "V1 OFFLINE AR",
                             color = SoloRushColors.ElectricCyan,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
@@ -353,6 +355,61 @@ fun LobbyScreen(
                         )
                     }
 
+                    // Difficulty Mode Toggle: EASY (Stable Targets) vs HARD (Moving Targets)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SoloRushColors.SurfaceDark)
+                            .border(1.dp, SoloRushColors.SubtleBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "MODE",
+                            color = SoloRushColors.TextMuted,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        DifficultyMode.entries.forEach { mode ->
+                            val isSelected = state.player.difficulty == mode
+                            val accent = if (mode == DifficultyMode.EASY) {
+                                SoloRushColors.NeonGreen
+                            } else {
+                                SoloRushColors.TacticalRedOrange
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(
+                                        if (isSelected) accent.copy(alpha = 0.22f)
+                                        else Color.White.copy(alpha = 0.04f)
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.4.dp else 1.dp,
+                                        color = if (isSelected) accent else SoloRushColors.SubtleBorder,
+                                        shape = RoundedCornerShape(7.dp)
+                                    )
+                                    .clickable { onSelectDifficulty(mode) }
+                                    .padding(vertical = 5.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${mode.label} · ${mode.subtitle}",
+                                    color = if (isSelected) accent else Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 0.7.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
                     // Permission warning (only shown if user denied camera permission)
                     if (cameraPermissionDenied) {
                         Row(
@@ -394,7 +451,7 @@ fun LobbyScreen(
                         Box(
                             modifier = Modifier
                                 .weight(0.44f)
-                                .height(50.dp)
+                                .height(46.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(SoloRushColors.SurfaceDark)
                                 .border(1.dp, SoloRushColors.SubtleBorder, RoundedCornerShape(12.dp)),
@@ -428,7 +485,7 @@ fun LobbyScreen(
                             contentPadding = PaddingValues(0.dp),
                             modifier = Modifier
                                 .weight(0.56f)
-                                .height(50.dp)
+                                .height(46.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -504,7 +561,7 @@ private fun WeaponCard(
             isSelected = isSelected,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(36.dp)
         )
         Row(
             modifier = Modifier.fillMaxWidth(),

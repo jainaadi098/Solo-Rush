@@ -7,6 +7,7 @@ import com.jainaadi098.solorush.audio.AudioManager
 import com.jainaadi098.solorush.audio.SoundEffect
 import com.jainaadi098.solorush.core.PlayerProfileSnapshot
 import com.jainaadi098.solorush.core.PreferencesManager
+import com.jainaadi098.solorush.sensor.CompassLevelSnapshot
 import com.jainaadi098.solorush.sensor.MovementSnapshot
 import com.jainaadi098.solorush.sensor.MovementTracker
 import com.jainaadi098.solorush.sensor.OrientationTracker
@@ -26,6 +27,7 @@ data class GameFrameSnapshot(
     val enemiesRemaining: Int = 0,
     val isEnemyTargeted: Boolean = false,
     val movement: MovementSnapshot = MovementSnapshot(),
+    val compassLevel: CompassLevelSnapshot = CompassLevelSnapshot(),
     val effects: EffectsSnapshot = EffectsSnapshot(),
     val audioEnabled: Boolean = true,
     val musicEnabled: Boolean = true,
@@ -57,6 +59,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             player = PlayerState(
                 equippedWeapon = prefs.selectedGun,
                 equippedEmote = prefs.selectedEmote,
+                difficulty = prefs.selectedDifficulty,
                 ammoInMag = prefs.selectedGun.magSize,
                 bestScore = prefs.bestScore,
                 bestWave = prefs.bestWave
@@ -126,6 +129,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectDifficulty(difficulty: DifficultyMode) {
+        prefs.selectedDifficulty = difficulty
+        audioManager.vibrateUi()
+        _uiState.update {
+            it.copy(player = it.player.copy(difficulty = difficulty))
+        }
+    }
+
     fun toggleAudio() {
         val next = !_uiState.value.audioEnabled
         prefs.audioEnabled = next
@@ -185,11 +196,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun startGame() {
         val selectedGun = prefs.selectedGun
         val selectedEmote = prefs.selectedEmote
+        val selectedDifficulty = prefs.selectedDifficulty
 
         targetManager.reset()
         effectsManager.reset()
         targetManager.spawnWave(1)
-        effectsManager.addKillFeed("Wave 1 — Lock & Load!", 0xFF00F0FF)
+        effectsManager.addKillFeed("Wave 1 (${selectedDifficulty.label}) — Horizon Aligned", 0xFF00F0FF)
 
         reloadElapsedMs = 0L
         healElapsedMs = 0L
@@ -204,7 +216,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         WeaponType.entries.forEach { weaponAmmoPool[it] = it.magSize }
 
         orientationTracker.start()
-        orientationTracker.recenter()
+        orientationTracker.alignToHorizon()
         movementTracker.start()
 
         _uiState.update {
@@ -213,6 +225,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 player = PlayerState(
                     equippedWeapon = selectedGun,
                     equippedEmote = selectedEmote,
+                    difficulty = selectedDifficulty,
                     ammoInMag = selectedGun.magSize,
                     bestScore = prefs.bestScore,
                     bestWave = prefs.bestWave
@@ -221,6 +234,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 enemiesRemaining = targetManager.combatRemainingCount,
                 isEnemyTargeted = false,
                 movement = MovementSnapshot(),
+                compassLevel = orientationTracker.getCompassLevel(),
                 effects = EffectsSnapshot(),
                 newBestAchieved = false
             )
@@ -239,12 +253,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         val selectedGun = prefs.selectedGun
         val selectedEmote = prefs.selectedEmote
+        val selectedDifficulty = prefs.selectedDifficulty
         _uiState.update {
             it.copy(
                 screen = AppScreen.LOBBY,
                 player = PlayerState(
                     equippedWeapon = selectedGun,
                     equippedEmote = selectedEmote,
+                    difficulty = selectedDifficulty,
                     ammoInMag = selectedGun.magSize,
                     bestScore = prefs.bestScore,
                     bestWave = prefs.bestWave
@@ -399,8 +415,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun triggerHeal() {
         val p = _uiState.value.player
-        if (_uiState.value.screen != AppScreen.GAME || p.isPaused || p.isGameOver) return
-        if (p.isHealing || p.medkits <= 0 || p.hp >= p.maxHp) return
+        if (_uiState.value.screen != AppScreen.GAME || p.isPaused || p.isWaveComplete || p.isGameOver) return
+        if (p.isHealing || p.medkitCooldownSec > 0.01f || p.hp >= p.maxHp) return
 
         healElapsedMs = 0L
         audioManager.vibrateUi()
@@ -460,7 +476,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         var newKills = p.kills
         var newHits = p.shotsHit
         var newShield = p.shield
-        var newMedkits = p.medkits
         var newCombo = p.comboCount
         var newMultiplier = p.comboMultiplier
         var newComboTimer = p.comboTimerSec
@@ -506,20 +521,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     burstColor
                 )
 
-                // Earned medkit every 5 kills
-                if (newKills % PlayerState.KILLS_PER_MEDKIT == 0) {
-                    newMedkits = (newMedkits + 1).coerceAtMost(3)
-                    effectsManager.addKillFeed("+1 Medkit Earned!", 0xFF00E676)
-                }
-
-                // Heavy Bot drop rewards
-                if (hit.droppedMedkit) {
-                    newMedkits = (newMedkits + 1).coerceAtMost(3)
-                    effectsManager.addKillFeed("Drop: +1 Medkit", 0xFF00E676)
-                }
+                // Heavy Bot shield bonus on kill
                 if (hit.droppedShield > 0) {
                     newShield = (newShield + hit.droppedShield).coerceAtMost(p.maxShield)
-                    effectsManager.addKillFeed("Drop: +${hit.droppedShield} Shield", 0xFF00F0FF)
+                    effectsManager.addKillFeed("+${hit.droppedShield} Shield", 0xFF00F0FF)
                 }
             } else {
                 // Non-lethal hits keep an active combo window alive slightly
@@ -551,7 +556,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     score = newScore,
                     kills = newKills,
                     shield = newShield,
-                    medkits = newMedkits,
                     comboCount = newCombo,
                     comboMultiplier = newMultiplier,
                     comboTimerSec = newComboTimer,
@@ -605,7 +609,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         var hp = _uiState.value.player.hp
         var shield = _uiState.value.player.shield
-        var medkits = _uiState.value.player.medkits
+        var medkitCooldownSec = (_uiState.value.player.medkitCooldownSec - deltaSec).coerceAtLeast(0f)
         var wave = _uiState.value.player.wave
         var ammo = _uiState.value.player.ammoInMag
         var isReloading = _uiState.value.player.isReloading
@@ -643,7 +647,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Update medkit healing timer
+        // Update unlimited medkit healing timer (triggers 5s cooldown on completion)
         if (isHealing) {
             healElapsedMs += deltaMs
             healProgress = (healElapsedMs.toFloat() / PlayerState.HEAL_DURATION_MS).coerceIn(0f, 1f)
@@ -651,19 +655,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 isHealing = false
                 healProgress = 0f
                 healElapsedMs = 0L
-                if (medkits > 0) {
-                    medkits -= 1
-                    val healed = (hp + PlayerState.MEDKIT_HEAL_AMOUNT).coerceAtMost(p.maxHp) - hp
-                    hp += healed
-                    audioManager.play(SoundEffect.HEAL_CHIME, 0.88f)
-                    audioManager.vibrateHeal()
-                    effectsManager.triggerHeal(healed, viewportWidth * 0.5f, viewportHeight * 0.5f)
-                }
+                val healed = (hp + PlayerState.MEDKIT_HEAL_AMOUNT).coerceAtMost(p.maxHp) - hp
+                hp += healed
+                medkitCooldownSec = PlayerState.MEDKIT_COOLDOWN_SEC
+                audioManager.play(SoundEffect.HEAL_CHIME, 0.88f)
+                audioManager.vibrateHeal()
+                effectsManager.triggerHeal(healed, viewportWidth * 0.5f, viewportHeight * 0.5f)
             }
         }
 
-        // Update enemies & attack telegraphs
-        val targetEvents = targetManager.tick(deltaSec, wave)
+        // Update enemies & attack telegraphs according to selected difficulty mode
+        val targetEvents = targetManager.tick(deltaSec, wave, _uiState.value.player.difficulty)
         if (targetEvents.startedTelegraph) {
             audioManager.play(SoundEffect.ENEMY_WARNING, 0.6f)
         }
@@ -744,6 +746,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         )
         val targeted = projected.any { it.isTargeted }
         val movement = movementTracker.sample(deltaSec)
+        val compassLevel = orientationTracker.getCompassLevel()
         val effects = effectsManager.tick(deltaSec)
 
         // Check round end conditions
@@ -781,7 +784,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 player = it.player.copy(
                     hp = hp,
                     shield = shield,
-                    medkits = medkits,
+                    medkitCooldownSec = medkitCooldownSec,
                     wave = wave,
                     score = scoreAfterBonus,
                     ammoInMag = ammo,
@@ -805,6 +808,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 enemiesRemaining = targetManager.combatRemainingCount,
                 isEnemyTargeted = targeted,
                 movement = movement,
+                compassLevel = compassLevel,
                 effects = effects,
                 profile = latestProfile,
                 newBestAchieved = newBest

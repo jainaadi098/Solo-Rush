@@ -1,66 +1,59 @@
-# Solo Rush V2 — Technical Specification (`spec.md`)
+# Solo Rush V1 — Release Technical Specification (`spec.md`)
 
 **Package:** `com.jainaadi098.solorush`  
-**Platform:** Android (Kotlin + Jetpack Compose), 100% Offline-First  
-**Target Hardware:** Realme 8 5G (primary test device)  
-**Visual Identity:** Dark Tactical Neon — Primary Cyan `#00F0FF`, Tactical Orange `#FF4D00`, Status Green `#00E676`, Obsidian `#0B0F19` / `#0E1116`, Brushed Silver `#B8C4CE`
+**Version:** `1.0` (`versionCode = 1`)  
+**Platform:** Native Android (`Kotlin` + `Jetpack Compose` + `CameraX`), 100% Offline-First  
+**Permissions:** `android.permission.CAMERA` and `android.permission.VIBRATE` only (no `INTERNET` permission)  
+**Target Device:** Realme 8 5G (4 GB RAM, Android 12/13+, locked to `sensorLandscape`)  
+**Visual Identity:** Dark Tactical Neon — Primary Cyan `#00F0FF`, Tactical Orange `#FF4D00`, Status Green `#00E676`, Obsidian `#0B0F19`
 
-## 1. Scope & Core Architecture
-- **V2 Goal:** Replace flat V1 targets with the 3D interceptor drone, upgrade AR tracking and room-bounded positioning, add the Assault Rifle, and polish combat feel, UI/HUD, and audio.
-- **Asset & State Rule:** Zero network calls. All models, audio, and player profile/stats persist locally on device.
-- **Camera-Only Anchoring (Lying-Down Safe):** Anchor 3D space relative to player camera orientation rather than gravity or floor-plane detection, so gameplay works identically standing, sitting, or lying down.
+## 1. Architecture & Rendering
+- **Lightweight AR Overlay:** Full-screen rear `CameraX` (`PreviewView`) behind a pure Jetpack Compose `Canvas` overlay—zero 3D engine / Filament / GLB native dependencies for rock-solid stability and high FPS on Realme 8 5G.
+- **Target Visuals (2D/Flat Compose Canvas):** High-contrast glowing silhouettes anchored in 3D room space (`4 m / 5 m / 7 m / 8 m` spawn distances, `2 m` vertical stop `[-1.0 m, +1.0 m]`) with distance scaling, target-lock corner brackets, telegraph warning rings, and floating HP bars with delayed white damage trail:
+  - **Scout Drone:** Hexagonal cyan/orange wireframe silhouette (`50 HP`).
+  - **Heavy Bot:** Armored octagonal silhouette (`120 HP`, spawns Wave 2+, grants `+25 Shield` on kill).
+  - **Pop-up Target:** Rotating neon green bullseye bonus target (`25 HP`, never attacks).
+- **Exact Hit Detection:** Slab-method ray-vs-OBB intersection aligned to target bounds (`1.000 m × 0.206 m × 0.886 m`) with strict behind-camera culling (`depth <= 0.15 m`).
 
-## 2. 3D Enemy Asset & Rendering (`app/src/main/assets/models/`)
-- **File:** `solo_rush_interceptor_drone.glb` (self-contained glTF 2.0, `511,016` bytes / ~499 KB)
-- **Geometry:** `13,944` triangles, watertight (`0` boundary edges), X-axis mirrored (`0.0000000 m` error)
-- **Dimensions & Transform:** `1.000 m` wingspan (X) × `0.206 m` height (Y) × `0.886 m` length (Z); origin `[0.0, 0.0, 0.0]`; glTF Y-up; nose pointing `+Z` toward the player
-- **Materials & Lighting:**
-  - `BrushedSilverHull` (`#B8C4CE`, Metallic `0.85`, Roughness `0.28`)
-  - `ObsidianCanopy` (`#0E1116`, Metallic `0.10`, Roughness `0.12`)
-  - `DarkGunmetalTrim` (`#2A2F36`, Metallic `0.70`, Roughness `0.42`)
-  - `DarkSlateFanBlades` (`#1C2128`, Metallic `0.80`, Roughness `0.32`)
-  - `ElectricCyanGlow` (Base `#00A8E8`, Emissive `#00F0FF`, `KHR_materials_emissive_strength = 4.0`)
-- **Engine Setup:** Enable environment-map IBL reflections and bloom so metallic armor reflects light and turbine diffuser rings glow.
-- **Performance Fallback:** If multi-drone waves (3–4 simultaneous drones) drop frames on the Realme 8 5G, regenerate a `~5,000–6,000` triangle LOD from `build_solo_rush_drone.py`.
+## 2. Difficulty Modes (Lobby Toggle)
+- **Easy (`EASY · STABLE`):** Targets remain completely fixed at their spawned 3D positions while still telegraphing and firing.
+- **Hard (`HARD · MOVING`):** Targets move smoothly inside room bounds across 3 tactical behaviors: *Hover & Burst*, *Strafe Left/Right*, and *Close-In Swoop*.
 
-## 3. AR Spatial Rules & Hitboxes
-- **Spawn Distances:** Room-bounded spawns at **4m, 5m, 7m, or 8m** from the player.
-- **Vertical Stop Height:** Constrain drone vertical travel to **2m** between floor/lower bound and ceiling/upper bound.
-- **Hitbox Alignment:** Match collision bounds to the drone's `1.000 m × 0.206 m × 0.886 m` bounding box.
-- **Tracking & Depth:** Smooth camera movement tracking, stable world-locked positioning, and accurate distance scaling.
-- **Situational Awareness:**
-  - Off-screen directional indicators pointing toward active drones outside the FOV.
-  - Top-view room mini-map displaying room bounds and drone positions.
+## 3. Compass Level & Auto-Horizontal Alignment
+- **Sensor Tracking (`OrientationTracker`):** Uses `Sensor.TYPE_ROTATION_VECTOR` (gravity + compass yaw) with fallback to `Sensor.TYPE_GAME_ROTATION_VECTOR`.
+- **Auto-Horizontal Alignment on Start:** Tapping **Start** automatically levels the target horizon to the phone's true gravity-aligned horizontal plane (`pitch = 0°`, `roll = 0°`) along the player's current compass yaw heading. Falls back smoothly when pointing nearly straight up/down (lying down).
+- **Compass Level Indicator (`CompassLevelIndicator`):** Compact heading (`N/NE/E/...` + degrees), `LVL`/`TILT` status, and artificial horizon bubble gauge inside the top-right HUD stack beside the Radar Mini-Map.
+- **Manual Fallback:** **RE-CENTER** button remains available mid-game for sensor drift correction or lying-down play.
 
-## 4. Gameplay & Combat Systems
-- **Enemy Movement:** Smoothly interpolated travel toward and orbiting/strafing around the player.
-- **Drone Attack Patterns (single model, 3 behaviors):**
-  1. *Hover & Burst:* Holds range and fires rhythmic bursts.
-  2. *Strafe Left/Right:* Repositions horizontally across the player's view.
-  3. *Close-In Swoop:* Advances toward the player before pulling back to a safe radius.
-- **Weapons:**
-  - *Existing V1 Weapons:* Retained with improved recoil kickback/recovery curves and firing animations.
-  - *New — Assault Rifle:* Automatic fire mode, balanced damage/fire rate, dedicated reload cycle, recoil pattern, and muzzle/impact feedback.
-- **Combat Juice & Scoring:** Hit markers, impact feedback, kill streaks, and combo score multipliers.
-- **Player Systems:** Health and Shield dual indicators; local offline player profile & statistics (total kills, accuracy, highest wave, best combo).
+## 4. Radar Mini-Map & Situational Awareness
+- **Top-View Radar Mini-Map (`RoomMiniMap`):** Circular translucent `92 dp` radar showing `4 m / 5 m / 7 m / 8 m` room range rings, `65°` FOV cone facing up, player chevron, and live camera-relative target blips color-coded by type and urgency.
+- **Off-Screen Directional Chevrons:** Screen-edge arrows pointing toward targets outside the FOV with pulsing `#FF4D00` urgency halos when telegraphing/bursting/swooping.
 
-## 5. HUD, UI & Audio
-- **Lobby:** Polished dynamic visuals with Dark Tactical Neon layout and entry to profile/stats.
-- **Combat HUD:** Clean ammo, health, shield, combo/streak, directional arrows, and top-view mini-map.
-- **Pause Menu:** Resume, restart, SFX/music volume or mute toggles, and exit to lobby.
-- **Wave-Completion Screen:** Wave stats breakdown, kill-streak/combo bonus, and next-wave preview.
-- **Game-Over Screen:** Final run summary (score, wave reached, kills, accuracy, best combo) and instant retry.
-- **Audio:** Upgraded weapon/hit SFX plus a looping offline tactical background music track.
+## 5. Combat, Weapons & Unlimited Health Kit
+- **4 Offline Weapons (Mid-Game Switching with Per-Weapon Ammo):**
+  - **Pistol** (`12` mag, `25`/`38` dmg, semi-auto)
+  - **Assault Rifle (`AR`)** (`24` mag, `22`/`34` dmg, full-auto)
+  - **SMG** (`30` mag, `15`/`23` dmg, full-auto)
+  - **Shotgun** (`6` mag, `60`/`85` dmg, wide spread)
+- **Shooting Feel:** Exponential per-weapon recoil kickback/recovery curves, lateral drift, barrel pitch climb, 6-spike muzzle flash, ejected shell spark, tracers, impact shock rings, shatter bursts, and color-coded hit markers.
+- **Combo & Streak Scoring:** Consecutive kills scale multiplier (`1.0x` → `1.5x` → `2.0x` → `2.5x` → `3.0x`) with a `5.0 s` window; resets on timeout, `4` consecutive misses, or unshielded HP damage.
+- **Unlimited Health Kit (5s Cooldown):** No match cap. Restores `+40 HP` over `1.5 s` with progress ring, then recharges over a `5.0 s` cooldown shown live on the Medkit button (`5s` → `1s` countdown + sweep ring).
 
-## 6. Deferred (Out of Scope for V2)
-- Grenades (wall reflection & open-gate passthrough)
-- Loot drops / ammo boxes
-- Humanoid 3D robot targets
-- Local multiplayer (wall-interacting abilities & multi-player view sync)
+## 6. UI Screens, Persistence & Offline Audio
+- **Lobby Screen:** Bundled `lobby_bg.png` + animated Compose `Canvas` particles/scanline/brackets, 4-weapon selector + stat bars, **Easy/Hard** mode toggle, emote picker, **Profile** entry, and independent `SFX`/`BGM`/haptics controls.
+- **Combat HUD:** Dual `SHD X/50` + `HP X/100` indicators, wave/left/score/timer bar, combo streak pill, kill feed, weapon switch pill, reload ring, fire button, unlimited medkit cooldown button, emote button, `RE-CENTER`, `RoomMiniMap`, and `CompassLevelIndicator`.
+- **Pause Menu:** `RESUME`, `RESTART`, `RE-CENTER`, independent `SFX`/`MUSIC` mute + volume sliders, and `EXIT LOBBY`.
+- **Wave-Completion Screen:** Wave kills, accuracy, best streak, combo bonus, and next-wave preview.
+- **Game-Over Screen:** Final score, wave reached, kills, accuracy, best combo, best score, `NEW BEST` badge, `LOBBY`, and `PLAY AGAIN`.
+- **Offline Profile (`SharedPreferences`):** Persists `totalKills`, lifetime accuracy, `highestWave`, `bestScore`, `bestCombo`, `totalRuns`, loadout, difficulty mode, and audio settings.
+- **Offline Procedural Audio:** In-memory PCM `SoundPool` weapon/UI SFX plus seamless looping 8-second tactical background track (`AudioTrack` `MODE_STATIC`).
 
-## 7. V2 Acceptance Checklist
-- [ ] `solo_rush_interceptor_drone.glb` renders with IBL reflections, cyan bloom, `+Z` facing, and accurate hitboxes
-- [ ] Room-bounded spawns at 4m/5m/7m/8m and 2m vertical stop work while standing and lying down
-- [ ] All 3 drone attack patterns, Assault Rifle, recoil, and combo bonuses function cleanly
-- [ ] Pause, Wave-Completion, Game-Over, and local Player Profile/Stats persist offline
-- [ ] Smooth FPS verified on Realme 8 5G with 3–4 active drones (or LOD swapped if needed)
+## 7. V1 Acceptance Checklist
+- [x] Zero Filament / glTF / 3D assets or dependencies remaining
+- [x] Duplicate root PNGs removed (`lobby_bg.png` and `ic_launcher` mipmaps preserved in `res/`)
+- [x] Lightweight 2D/flat Compose Canvas targets with `RoomMiniMap` and off-screen indicators
+- [x] Unlimited Health Kit with `5 s` cooldown timer & ring
+- [x] Lobby Easy (`STABLE`) vs Hard (`MOVING`) mode toggle
+- [x] Compass level indicator + auto-horizontal alignment on Start + manual `RE-CENTER` fallback
+- [x] `versionCode = 1`, `versionName = "1.0"`
+- [ ] Run GitHub Actions `assembleDebug` + `testDebugUnitTest` and verify on Realme 8 5G

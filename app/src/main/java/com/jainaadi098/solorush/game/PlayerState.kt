@@ -10,6 +10,14 @@ enum class RoundEndReason {
     TIME_UP
 }
 
+enum class DifficultyMode(
+    val label: String,
+    val subtitle: String
+) {
+    EASY("EASY", "STABLE"),
+    HARD("HARD", "MOVING")
+}
+
 data class WaveSummary(
     val waveCleared: Int,
     val waveKills: Int,
@@ -22,16 +30,18 @@ data class WaveSummary(
 )
 
 /**
- * Immutable snapshot of player vitals, inventory, weapon ammo, combo streaks, and round stats.
+ * Immutable snapshot of player vitals, weapon ammo, unlimited cooldown-based health kit,
+ * combo streaks, difficulty mode, and round stats.
  */
 data class PlayerState(
     val hp: Int = MAX_HP,
     val maxHp: Int = MAX_HP,
     val shield: Int = STARTING_SHIELD,
     val maxShield: Int = MAX_SHIELD,
-    val medkits: Int = STARTING_MEDKITS,
+    val medkitCooldownSec: Float = 0f,
     val equippedWeapon: WeaponType = WeaponType.PISTOL,
     val equippedEmote: EmoteType = EmoteType.WAVE,
+    val difficulty: DifficultyMode = DifficultyMode.EASY,
     val ammoInMag: Int = WeaponType.PISTOL.magSize,
     val isReloading: Boolean = false,
     val reloadProgress: Float = 0f,
@@ -65,14 +75,19 @@ data class PlayerState(
     val comboTimerRatio: Float
         get() = (comboTimerSec / COMBO_WINDOW_SEC).coerceIn(0f, 1f)
 
+    val isMedkitReady: Boolean
+        get() = medkitCooldownSec <= 0.01f && !isHealing && hp < maxHp
+
+    val medkitCooldownProgress: Float
+        get() = (1f - (medkitCooldownSec / MEDKIT_COOLDOWN_SEC)).coerceIn(0f, 1f)
+
     companion object {
         const val MAX_HP = 100
         const val MAX_SHIELD = 50
         const val STARTING_SHIELD = 25
-        const val STARTING_MEDKITS = 2
         const val MEDKIT_HEAL_AMOUNT = 40
         const val HEAL_DURATION_MS = 1500L
-        const val KILLS_PER_MEDKIT = 5
+        const val MEDKIT_COOLDOWN_SEC = 5.0f
         const val ROUND_DURATION_SEC = 120f
 
         const val COMBO_WINDOW_SEC = 5.0f

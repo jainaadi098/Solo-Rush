@@ -69,4 +69,15 @@ class WeaponComboTest {
         val active = PlayerProfileSnapshot(totalKills = 12, totalShotsFired = 40, totalShotsHit = 30)
         assertEquals(75, active.lifetimeAccuracyPercent)
     }
+
+    @Test
+    fun healthKitIsUnlimitedWithFiveSecondCooldown() {
+        assertEquals(5.0f, PlayerState.MEDKIT_COOLDOWN_SEC, 1e-4f)
+        val ready = PlayerState(hp = 60, medkitCooldownSec = 0f)
+        assertTrue(ready.isMedkitReady)
+        val cooling = PlayerState(hp = 60, medkitCooldownSec = 3.2f)
+        assertEquals(false, cooling.isMedkitReady)
+        val fullHp = PlayerState(hp = 100, medkitCooldownSec = 0f)
+        assertEquals(false, fullHp.isMedkitReady)
+    }
 }

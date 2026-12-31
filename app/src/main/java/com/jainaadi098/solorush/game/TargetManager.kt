@@ -13,7 +13,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Single-model tactical behaviors for solo_rush_interceptor_drone.glb:
+ * Tactical behaviors for Hard (moving) mode targets:
  * - HOVER_BURST: holds room distance and fires a rhythmic 3-round burst
  * - STRAFE: orbits smoothly left/right across the player's view with subtle wing bank
  * - CLOSE_IN_SWOOP: advances inward to a safe close radius to strike, then pulls back
@@ -113,7 +113,6 @@ data class TargetHitResult(
     val isKilled: Boolean,
     val scoreAwarded: Int,
     val droppedShield: Int,
-    val droppedMedkit: Boolean,
     val screenX: Float,
     val screenY: Float
 )
@@ -234,10 +233,15 @@ class TargetManager {
         return Triple(dist, yaw, height)
     }
 
-    fun tick(deltaSec: Float, wave: Int): TargetTickEvents {
+    fun tick(
+        deltaSec: Float,
+        wave: Int,
+        difficulty: DifficultyMode = DifficultyMode.HARD
+    ): TargetTickEvents {
         var incomingDamage = 0
         var startedTelegraph = false
         val waveSpeedFactor = (1f - (wave - 1) * 0.05f).coerceAtLeast(0.65f)
+        val allowMovement = difficulty == DifficultyMode.HARD
 
         var i = enemies.size - 1
         while (i >= 0) {
@@ -416,25 +420,46 @@ class TargetManager {
                 }
             }
 
-            // Smooth frame-rate-independent exponential interpolation inside room bounds
-            val radiusSmoothing = when (swoopPhase) {
-                SwoopPhase.APPROACH -> 2.8f
-                SwoopPhase.PULLBACK -> 2.4f
-                SwoopPhase.CRUISE -> 2.2f
-            }
-            val rAlpha = (1f - exp(-radiusSmoothing * deltaSec)).coerceIn(0f, 1f)
-            val yAlpha = (1f - exp(-3.4f * deltaSec)).coerceIn(0f, 1f)
-            val hAlpha = (1f - exp(-3.0f * deltaSec)).coerceIn(0f, 1f)
-            val bAlpha = (1f - exp(-5.2f * deltaSec)).coerceIn(0f, 1f)
+            val nextRadius: Float
+            val nextYaw: Float
+            val nextHeight: Float
+            val nextBank: Float
+            val nextPos: Vec3
 
-            val nextRadius = (e.currentRadiusM + (targetRadius - e.currentRadiusM) * rAlpha)
-                .coerceIn(MIN_SWOOP_RADIUS_M, MAX_ROOM_RADIUS_M)
-            val nextYaw = (e.yawDeg + (targetYaw - e.yawDeg) * yAlpha)
-                .coerceIn(-MAX_ROOM_YAW_DEG, MAX_ROOM_YAW_DEG)
-            val nextHeight = (e.originPos.y + (targetHeight - e.originPos.y) * hAlpha)
-                .coerceIn(DroneBounds.VERTICAL_MIN_M, DroneBounds.VERTICAL_MAX_M)
-            val nextBank = e.bankDeg + (desiredBankDeg - e.bankDeg) * bAlpha
-            val nextPos = Vec3.fromRoomSpawn(nextRadius, nextYaw, nextHeight)
+            if (!allowMovement) {
+                // EASY mode: targets stay completely fixed at their spawned 3D positions
+                nextRadius = e.currentRadiusM
+                nextYaw = e.yawDeg
+                nextHeight = e.originPos.y
+                nextBank = 0f
+                nextPos = e.originPos
+                targetRadius = e.currentRadiusM
+                targetYaw = e.yawDeg
+                targetHeight = e.originPos.y
+                if (swoopPhase == SwoopPhase.APPROACH) {
+                    swoopPhase = SwoopPhase.CRUISE
+                }
+            } else {
+                // HARD mode: smooth frame-rate-independent interpolation inside room bounds
+                val radiusSmoothing = when (swoopPhase) {
+                    SwoopPhase.APPROACH -> 2.8f
+                    SwoopPhase.PULLBACK -> 2.4f
+                    SwoopPhase.CRUISE -> 2.2f
+                }
+                val rAlpha = (1f - exp(-radiusSmoothing * deltaSec)).coerceIn(0f, 1f)
+                val yAlpha = (1f - exp(-3.4f * deltaSec)).coerceIn(0f, 1f)
+                val hAlpha = (1f - exp(-3.0f * deltaSec)).coerceIn(0f, 1f)
+                val bAlpha = (1f - exp(-5.2f * deltaSec)).coerceIn(0f, 1f)
+
+                nextRadius = (e.currentRadiusM + (targetRadius - e.currentRadiusM) * rAlpha)
+                    .coerceIn(MIN_SWOOP_RADIUS_M, MAX_ROOM_RADIUS_M)
+                nextYaw = (e.yawDeg + (targetYaw - e.yawDeg) * yAlpha)
+                    .coerceIn(-MAX_ROOM_YAW_DEG, MAX_ROOM_YAW_DEG)
+                nextHeight = (e.originPos.y + (targetHeight - e.originPos.y) * hAlpha)
+                    .coerceIn(DroneBounds.VERTICAL_MIN_M, DroneBounds.VERTICAL_MAX_M)
+                nextBank = e.bankDeg + (desiredBankDeg - e.bankDeg) * bAlpha
+                nextPos = Vec3.fromRoomSpawn(nextRadius, nextYaw, nextHeight)
+            }
 
             // Smoothly shrink white "damage trail" HP bar after a hit
             val targetRatio = (e.hp.toFloat() / e.maxHp.toFloat()).coerceIn(0f, 1f)
@@ -581,16 +606,11 @@ class TargetManager {
         val killed = newHp <= 0
 
         var droppedShield = 0
-        var droppedMedkit = false
 
         if (killed) {
             enemies.removeAt(bestIndex)
             if (target.type == EnemyType.HEAVY_BOT) {
-                if (Random.nextFloat() < 0.45f) {
-                    droppedMedkit = true
-                } else {
-                    droppedShield = 25
-                }
+                droppedShield = 25
             }
         } else {
             // Hitting a telegraphing, bursting, or swooping drone interrupts its attack
@@ -626,7 +646,6 @@ class TargetManager {
             isKilled = killed,
             scoreAwarded = if (killed) target.type.scoreValue else 0,
             droppedShield = droppedShield,
-            droppedMedkit = droppedMedkit,
             screenX = bestProjected.screenX,
             screenY = bestProjected.screenY
         )

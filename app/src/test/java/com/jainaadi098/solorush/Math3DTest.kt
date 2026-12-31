@@ -6,9 +6,11 @@ import com.jainaadi098.solorush.core.Projection3D
 import com.jainaadi098.solorush.core.Quat
 import com.jainaadi098.solorush.core.RayObbIntersection
 import com.jainaadi098.solorush.core.Vec3
+import com.jainaadi098.solorush.game.DifficultyMode
 import com.jainaadi098.solorush.game.DroneBehavior
 import com.jainaadi098.solorush.game.TargetManager
 import com.jainaadi098.solorush.game.WeaponType
+import com.jainaadi098.solorush.sensor.OrientationTracker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -160,9 +162,9 @@ class Math3DTest {
         tm.spawnWave(1)
         assertTrue(tm.activeCount >= 3)
 
-        // Simulate 4 seconds of movement & combat ticks at 60 FPS
+        // Simulate 4 seconds of movement & combat ticks at 60 FPS in HARD mode
         repeat(240) {
-            tm.tick(1f / 60f, wave = 1)
+            tm.tick(1f / 60f, wave = 1, difficulty = DifficultyMode.HARD)
             val projected = tm.projectAll(Quat.IDENTITY, width, height, 2.5f, WeaponType.PISTOL)
             for (item in projected) {
                 val y = item.enemy.originPos.y
@@ -184,5 +186,54 @@ class Math3DTest {
         assertTrue(behaviors.contains(DroneBehavior.HOVER_BURST))
         assertTrue(behaviors.contains(DroneBehavior.STRAFE))
         assertTrue(behaviors.contains(DroneBehavior.CLOSE_IN_SWOOP))
+    }
+
+    @Test
+    fun easyModeKeepsTargetsFixedAtSpawnedPositions() {
+        val tm = TargetManager()
+        tm.spawnWave(1)
+        val before = tm.projectAll(Quat.IDENTITY, width, height, 2.5f, WeaponType.PISTOL)
+            .associate { it.enemy.id to it.enemy.originPos }
+
+        repeat(120) {
+            tm.tick(1f / 60f, wave = 1, difficulty = DifficultyMode.EASY)
+        }
+
+        val after = tm.projectAll(Quat.IDENTITY, width, height, 2.5f, WeaponType.PISTOL)
+        for (item in after) {
+            val orig = before[item.enemy.id] ?: continue
+            assertEquals(orig.x, item.enemy.originPos.x, 1e-4f)
+            assertEquals(orig.y, item.enemy.originPos.y, 1e-4f)
+            assertEquals(orig.z, item.enemy.originPos.z, 1e-4f)
+        }
+    }
+
+    @Test
+    fun autoHorizontalAlignmentLevelsPitchAndRoll() {
+        // Standing phone pointing North (+Y in Android ENU), rotated East, then tilted up 22°
+        val baseStanding = Quat.fromAxisAngleDeg(1f, 0f, 0f, 90f)
+        val yawEast = Quat.fromAxisAngleDeg(0f, 0f, 1f, -90f)
+        val tilted = yawEast * baseStanding * Quat.fromAxisAngleDeg(1f, 0f, 0f, 22f)
+        val leveled = OrientationTracker.buildHorizontalOrigin(tilted)
+        val upWorld = leveled.rotate(Vec3.UP)
+        val fwdWorld = leveled.rotate(Vec3.FORWARD)
+        // Leveled origin +Y points along world gravity-up (+Z in Android ENU) and forward stays East (+X)
+        assertEquals(0f, upWorld.x, 1e-3f)
+        assertEquals(0f, upWorld.y, 1e-3f)
+        assertEquals(1f, upWorld.z, 1e-3f)
+        assertEquals(1f, fwdWorld.x, 1e-3f)
+        assertEquals(0f, fwdWorld.y, 1e-3f)
+        assertEquals(0f, fwdWorld.z, 1e-3f)
+    }
+
+    @Test
+    fun autoHorizontalAlignmentFallsBackWhenLyingDownLookingUp() {
+        // Phone pointing straight up toward ceiling (+Z): preserves raw orientation for lying-down play
+        val lookingUp = Quat.fromAxisAngleDeg(1f, 0f, 0f, 180f)
+        val result = OrientationTracker.buildHorizontalOrigin(lookingUp)
+        assertEquals(lookingUp.w, result.w, 1e-4f)
+        assertEquals(lookingUp.x, result.x, 1e-4f)
+        assertEquals(lookingUp.y, result.y, 1e-4f)
+        assertEquals(lookingUp.z, result.z, 1e-4f)
     }
 }

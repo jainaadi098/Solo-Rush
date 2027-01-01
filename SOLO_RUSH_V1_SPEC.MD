@@ -16,13 +16,13 @@
   - `android.permission.VIBRATE`
   - Optional features (`android:required="false"`): `android.hardware.camera.any`, `android.hardware.sensor.gyroscope`
 - **Target Device:** Realme 8 5G (4 GB RAM, Android 12/13+) — pure Jetpack Compose `Canvas` overlay over `CameraX` with zero native 3D engine dependencies for high FPS and low memory overhead.
-- **Orientation:** Locked to `sensorLandscape` (PUBG-style two-thumb controls, flips smoothly both ways).
+- **Orientation:** Locked to `sensorLandscape` (AR Shooter two-thumb controls, flips smoothly both ways).
 - **Display & Wake Lock:** Immersive sticky fullscreen (`WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, `shortEdges` cutout mode in `values-v28/themes.xml`), plus `FLAG_KEEP_SCREEN_ON` enabled strictly during `GameScreen`.
 - **CI / Build System:** GitHub Actions (`.github/workflows/build.yml`) running `gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace` on JDK 17 + Gradle `8.11.1`, uploading `app/build/outputs/apk/debug/app-debug.apk`.
 
 ### Pinned Dependency Matrix (`gradle/libs.versions.toml`)
 | Artifact / Plugin | Version |
-|---|---|
+|---|---| 
 | Android Gradle Plugin (`agp`) | `8.7.3` |
 | Kotlin & Compose Compiler Plugin | `2.0.21` |
 | `androidx.core:core-ktx` | `1.15.0` |

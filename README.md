@@ -81,3 +81,4 @@ Realme 8 5G (Android, 4 GB RAM) — stable offline performance.
 GitHub: @jainaadi098
 
 Built as an indie / student portfolio project focused on shipping a stable, crash-free V1 release.
+© 2027 Aadi Jain. All rights reserved.

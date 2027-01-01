@@ -81,4 +81,9 @@ Realme 8 5G (Android, 4 GB RAM) — stable offline performance.
 GitHub: @jainaadi098
 
 Built as an indie / student portfolio project focused on shipping a stable, crash-free V1 release.
+
+Code built with Google Antigravity under my direction. Logo and lobby art generated with ChatGPT.
+Uses AndroidX and Kotlin libraries (Apache License 2.0).
+The camera is used only for the live AR view. Nothing is recorded or uploaded.
+Play in a safe, open space and stay aware of your surroundings.
 © 2027 Aadi Jain. All rights reserved.
